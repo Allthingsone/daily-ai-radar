@@ -13,12 +13,12 @@ on:
           - publish
           - news
       force:
-        description: Run again despite delivery success or the 3-attempt limit
+        description: Resume despite delivery success, budget stop, or the 3-attempt limit
         required: false
         default: false
         type: boolean
       rerun_budget:
-        description: Allow this forced run a 700k Token / USD 1.50 daily ceiling
+        description: Allow this forced run a 1M Token / USD 1.50 daily ceiling
         required: false
         default: false
         type: boolean
@@ -105,6 +105,13 @@ jobs:
           path: .daily-success
           key: daily-radar-success-${{ runner.os }}-${{ steps.usage-date.outputs.digest_date }}
 
+      - name: Restore today's exhausted-budget marker
+        id: daily-budget-stop
+        uses: actions/cache/restore@v5
+        with:
+          path: .daily-budget-stop
+          key: daily-radar-budget-stop-${{ runner.os }}-${{ steps.usage-date.outputs.value }}
+
       - name: Check out repository
         uses: actions/checkout@v7
 
@@ -114,6 +121,7 @@ jobs:
         env:
           FORCE_RUN: ${{ inputs.force }}
           SUCCESS_CACHE_HIT: ${{ steps.daily-success.outputs.cache-hit }}
+          BUDGET_STOP_CACHE_HIT: ${{ steps.daily-budget-stop.outputs.cache-hit }}
           PHASE: ${{ steps.execution-phase.outputs.value }}
           DIGEST_DATE: ${{ steps.usage-date.outputs.digest_date }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -199,11 +207,12 @@ jobs:
           github.event_name == 'workflow_dispatch' &&
           inputs.force && inputs.rerun_budget
         run: |
-          echo "DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT=700000" >> "$GITHUB_ENV"
+          echo "DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT=1000000" >> "$GITHUB_ENV"
           echo "DAILY_RADAR_LLM_DAILY_COST_LIMIT_USD=1.50" >> "$GITHUB_ENV"
-          echo "Manual rerun only: daily ceiling is 700k Token / USD 1.50; prior usage remains counted."
+          echo "Manual rerun only: daily ceiling is 1M Token / USD 1.50; prior usage remains counted."
 
       - name: Pre-screen verified news
+        id: collect-news
         if: >-
           steps.daily-guard.outputs.should_run == 'true' &&
           steps.execution-phase.outputs.value == 'news'
@@ -213,22 +222,41 @@ jobs:
         run: daily-radar collect --kind news
 
       - name: Collect papers and finalize digest
+        id: collect-papers
         if: >-
           steps.daily-guard.outputs.should_run == 'true' &&
           steps.execution-phase.outputs.value == 'publish'
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           DAILY_RADAR_USER_AGENT: "DailyAIRadar/${{ github.repository }} (contact: ${{ vars.ARXIV_CONTACT_EMAIL }})"
-          FORCE_RUN: ${{ inputs.force }}
           TARGET_DATE: ${{ steps.usage-date.outputs.target_date }}
         run: |
           if [ -n "$TARGET_DATE" ]; then
             daily-radar collect --kind publish --date "$TARGET_DATE"
-          elif [ "$FORCE_RUN" = "true" ]; then
-            daily-radar collect --kind all
           else
             daily-radar collect --kind publish
           fi
+
+      - name: Record exhausted daily budget
+        if: >-
+          always() && (steps.collect-news.outputs.budget_exhausted == 'true' ||
+          steps.collect-papers.outputs.budget_exhausted == 'true')
+        env:
+          USAGE_DATE: ${{ steps.usage-date.outputs.value }}
+        run: |
+          mkdir -p .daily-budget-stop
+          echo "usage_date=$USAGE_DATE" > .daily-budget-stop/receipt.txt
+          echo "workflow_run=$GITHUB_RUN_ID" >> .daily-budget-stop/receipt.txt
+          echo "Daily DeepSeek budget exhausted. Automatic collection is stopped for this billing date; delivery is still incomplete. A manual force run retains all prior usage." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save exhausted-budget marker
+        if: >-
+          always() && (steps.collect-news.outputs.budget_exhausted == 'true' ||
+          steps.collect-papers.outputs.budget_exhausted == 'true')
+        uses: actions/cache/save@v5
+        with:
+          path: .daily-budget-stop
+          key: daily-radar-budget-stop-${{ runner.os }}-${{ steps.usage-date.outputs.value }}
 
       - name: Save same-day radar state, including failed-call usage
         if: ${{ always() && steps.daily-guard.outputs.should_run == 'true' }}

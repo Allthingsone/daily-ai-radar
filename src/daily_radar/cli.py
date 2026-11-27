@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -199,6 +200,12 @@ def main(argv: Iterable[str] = None) -> int:
         ) as exc:
             print(f"DeepSeek screening stopped: {exc}", file=sys.stderr)
             _print_llm_usage(settings, database, stream=sys.stderr)
+            if isinstance(exc, LLMBudgetExceeded) and os.environ.get("GITHUB_OUTPUT"):
+                # A budget failure cannot recover through another automatic
+                # run on the same billing day. Preserve the failure, and let
+                # the workflow save a separate stop marker (not a receipt).
+                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                    output.write("budget_exhausted=true\n")
             return 2
         for summary in summaries:
             _print_run(summary)

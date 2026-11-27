@@ -56,6 +56,23 @@ test("manual force, completed delivery and news need no history request", async 
   assert.equal((await evaluateGuard({ ...GUARD_ENV, PHASE: "news" }, noNetwork)).shouldRun, true);
 });
 
+test("exhausted daily budget stops both phases without network, but force can resume", async () => {
+  const noNetwork = async () => assert.fail("unexpected network call");
+  for (const phase of ["news", "publish"]) {
+    const env = { ...GUARD_ENV, PHASE: phase, BUDGET_STOP_CACHE_HIT: "true" };
+    assert.deepEqual(await evaluateGuard(env, noNetwork), { shouldRun: false, reason: "budget-exhausted" });
+    assert.deepEqual(await evaluateGuard({ ...env, FORCE_RUN: "true" }, noNetwork), { shouldRun: true, reason: "manual-force" });
+  }
+});
+
+test("existing Alibaba dispatcher stops after GitHub records a budget skip", async () => {
+  const result = await handleTimer(
+    { triggerTime: "2026-11-18T01:00:00Z", payload: "publish" }, TIMER_ENV,
+    history([failure(1), failure(2, { conclusion: "success" })]),
+  );
+  assert.equal(result.reason, "phase-complete");
+});
+
 test("pagination includes earlier failures and malformed history fails closed", async () => {
   let calls = 0;
   const result = await evaluateGuard(GUARD_ENV, async () => {

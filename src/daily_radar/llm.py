@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 from datetime import datetime, timezone
+from http.client import HTTPException
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -396,6 +397,7 @@ class DeepSeekScreener:
             except LLMEvidenceRecoveryError:
                 raise
             except LLMOutputTruncated as exc:
+                print(f"[screen-{kind}] batch={batch_label} truncated: {exc}", flush=True)
                 # Retrying an identical max-effort request usually consumes the
                 # same allowance and truncates again. Divide the work instead;
                 # all usage from the truncated request has already been recorded.
@@ -410,8 +412,12 @@ class DeepSeekScreener:
                 ) + self._screen_batch(
                     batch[midpoint:], kind, f"{batch_label}b"
                 )
-            except (LLMRequestError, LLMResponseError) as exc:
+            except LLMRequestError as exc:
                 last_error = exc
+                print(f"[screen-{kind}] batch={batch_label} request failed: {exc}", flush=True)
+            except LLMResponseError as exc:
+                last_error = exc
+                print(f"[screen-{kind}] batch={batch_label} validation failed: {exc}", flush=True)
                 prompt = (
                     base_prompt
                     + "\n\n重试修正要求：上一次响应未通过程序校验。"
@@ -463,6 +469,7 @@ class DeepSeekScreener:
             except LLMBudgetExceeded:
                 raise
             except LLMOutputTruncated as exc:
+                print(f"[paper-triage] batch={batch_label} truncated: {exc}", flush=True)
                 if len(batch) == 1:
                     raise LLMOutputTruncated(
                         "DeepSeek paper triage remained truncated for one "
@@ -474,8 +481,12 @@ class DeepSeekScreener:
                 ) + self._triage_paper_batch(
                     batch[midpoint:], f"{batch_label}b"
                 )
-            except (LLMRequestError, LLMResponseError) as exc:
+            except LLMRequestError as exc:
                 last_error = exc
+                print(f"[paper-triage] batch={batch_label} request failed: {exc}", flush=True)
+            except LLMResponseError as exc:
+                last_error = exc
+                print(f"[paper-triage] batch={batch_label} validation failed: {exc}", flush=True)
                 prompt = (
                     base_prompt
                     + "\n\n重试修正要求：上一次响应未通过程序校验。"
@@ -675,6 +686,12 @@ class DeepSeekScreener:
         )
         return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
+    @staticmethod
+    def _estimated_prompt_tokens(messages: Sequence[Dict[str, str]]) -> int:
+        serialized = json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
+        # bytes/2 intentionally overestimates both English and Chinese prompts.
+        return max(1, len(serialized.encode("utf-8")) // 2 + 512)
+
     def _budgeted_max_output(
         self,
         messages: Sequence[Dict[str, str]],
@@ -683,9 +700,7 @@ class DeepSeekScreener:
     ) -> int:
         local_date = at.astimezone(ZoneInfo(self.timezone_name)).date().isoformat()
         used = self.database.llm_usage_summary(local_date)
-        serialized = json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
-        # bytes/2 intentionally overestimates both English and Chinese prompts.
-        estimated_prompt_tokens = max(1, len(serialized.encode("utf-8")) // 2 + 512)
+        estimated_prompt_tokens = self._estimated_prompt_tokens(messages)
         remaining_tokens = self.settings.daily_token_limit - int(used["total_tokens"])
         token_allowance = remaining_tokens - estimated_prompt_tokens
 
@@ -770,21 +785,40 @@ class DeepSeekScreener:
                 now, purpose, item_count, f"HTTP {exc.code}: {exc.reason}"
             )
             raise LLMRequestError(f"DeepSeek API returned HTTP {exc.code}") from exc
-        except (URLError, TimeoutError, OSError) as exc:
-            self._record_failed_usage(now, purpose, item_count, type(exc).__name__)
+        except (URLError, TimeoutError, OSError, HTTPException) as exc:
+            # An interrupted response can still have been billed. Keep a
+            # conservative reservation before the bounded retry; never count
+            # missing provider usage as a free request.
+            self._record_failed_usage(
+                now, purpose, item_count, type(exc).__name__,
+                estimated_prompt_tokens=self._estimated_prompt_tokens(messages),
+                max_output_tokens=max_output,
+            )
             raise LLMRequestError(
                 f"DeepSeek API request failed: {type(exc).__name__}"
             ) from exc
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            self._record_failed_usage(now, purpose, item_count, "invalid response JSON")
+            self._record_failed_usage(
+                now, purpose, item_count, "invalid response JSON",
+                estimated_prompt_tokens=self._estimated_prompt_tokens(messages),
+                max_output_tokens=max_output,
+            )
             raise LLMRequestError("DeepSeek API returned invalid response JSON") from exc
 
         if not isinstance(payload, dict):
-            self._record_failed_usage(now, purpose, item_count, "response is not an object")
+            self._record_failed_usage(
+                now, purpose, item_count, "response is not an object",
+                estimated_prompt_tokens=self._estimated_prompt_tokens(messages),
+                max_output_tokens=max_output,
+            )
             raise LLMResponseError("DeepSeek response must be a JSON object")
         usage = payload.get("usage")
         if not isinstance(usage, dict) or int(usage.get("total_tokens", 0) or 0) <= 0:
-            self._record_failed_usage(now, purpose, item_count, "token usage missing")
+            self._record_failed_usage(
+                now, purpose, item_count, "token usage missing",
+                estimated_prompt_tokens=self._estimated_prompt_tokens(messages),
+                max_output_tokens=max_output,
+            )
             raise LLMUsageUnavailable(
                 "DeepSeek response omitted token usage; stopped to avoid untracked spending"
             )
@@ -868,8 +902,11 @@ class DeepSeekScreener:
         return content
 
     def _record_failed_usage(
-        self, at: datetime, purpose: str, item_count: int, error: str
+        self, at: datetime, purpose: str, item_count: int, error: str,
+        *, estimated_prompt_tokens: int = 0, max_output_tokens: int = 0,
     ) -> None:
+        if estimated_prompt_tokens or max_output_tokens:
+            error += "; usage unavailable, reserved estimated input and maximum output"
         self.database.record_llm_usage(
             {
                 "occurred_at": at.astimezone(timezone.utc).isoformat(),
@@ -878,6 +915,16 @@ class DeepSeekScreener:
                 "model": self.settings.model,
                 "purpose": purpose,
                 "request_items": item_count,
+                "prompt_tokens": estimated_prompt_tokens,
+                "completion_tokens": max_output_tokens,
+                "cache_miss_tokens": estimated_prompt_tokens,
+                "total_tokens": estimated_prompt_tokens + max_output_tokens,
+                "estimated_cost_usd": estimate_deepseek_cost(
+                    at=at, cache_hit_tokens=0,
+                    cache_miss_tokens=estimated_prompt_tokens,
+                    completion_tokens=max_output_tokens,
+                ),
+                "pricing_tier": _pricing_tier(at),
                 "status": "failed",
                 "error": error,
             }

@@ -61,7 +61,7 @@ class WorkflowScheduleTests(unittest.TestCase):
         )
         self.assertEqual(news_step["run"], "daily-radar collect --kind news")
         self.assertIn("daily-radar collect --kind publish", publish_step["run"])
-        self.assertIn("daily-radar collect --kind all", publish_step["run"])
+        self.assertNotIn("daily-radar collect --kind all", publish_step["run"])
         self.assertIn("phase == 'publish'", jobs["deploy"]["if"])
 
     def test_extra_budget_is_opt_in_and_scoped_to_one_forced_manual_run(self):
@@ -81,7 +81,7 @@ class WorkflowScheduleTests(unittest.TestCase):
             "inputs.force && inputs.rerun_budget",
         ):
             self.assertIn(guard, budget_step["if"])
-        self.assertIn("DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT=700000", budget_step["run"])
+        self.assertIn("DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT=1000000", budget_step["run"])
         self.assertIn("DAILY_RADAR_LLM_DAILY_COST_LIMIT_USD=1.50", budget_step["run"])
         self.assertIn('>> "$GITHUB_ENV"', budget_step["run"])
         names = [step["name"] for step in steps]
@@ -94,8 +94,27 @@ class WorkflowScheduleTests(unittest.TestCase):
             names.index(budget_step["name"]), names.index("Collect papers and finalize digest")
         )
         defaults = yaml.safe_load((ROOT / "config" / "settings.yaml").read_text(encoding="utf-8"))
-        self.assertEqual(defaults["llm"]["daily_token_limit"], 500000)
+        self.assertEqual(defaults["llm"]["daily_token_limit"], 1000000)
         self.assertEqual(defaults["llm"]["daily_cost_limit_usd"], 1.0)
+
+    def test_budget_stop_is_saved_on_failure_and_scoped_to_billing_day(self):
+        workflow = yaml.load((ROOT / ".github/workflows/pages.yml").read_text(), Loader=yaml.BaseLoader)
+        steps = {step["name"]: step for step in workflow["jobs"]["build"]["steps"]}
+        restore = steps["Restore today's exhausted-budget marker"]
+        save = steps["Save exhausted-budget marker"]
+        self.assertEqual(restore["with"]["key"], save["with"]["key"])
+        self.assertIn("outputs.value", restore["with"]["key"])
+        self.assertNotIn("digest_date", restore["with"]["key"])
+        self.assertNotIn("restore-keys", restore["with"])
+        for name in ("Record exhausted daily budget", "Save exhausted-budget marker"):
+            self.assertIn("always()", steps[name]["if"])
+            for phase in ("news", "papers"):
+                self.assertIn(f"steps.collect-{phase}.outputs.budget_exhausted == 'true'", steps[name]["if"])
+        guard = steps["Skip delivered digests and exhausted paper retries"]
+        self.assertEqual(guard["env"]["BUDGET_STOP_CACHE_HIT"], "${{ steps.daily-budget-stop.outputs.cache-hit }}")
+        self.assertEqual(steps["Pre-screen verified news"]["id"], "collect-news")
+        self.assertEqual(steps["Collect papers and finalize digest"]["id"], "collect-papers")
+        self.assertNotIn("continue-on-error", steps["Collect papers and finalize digest"])
 
     def test_dated_replay_keeps_billing_cache_and_delivery_dates_separate(self):
         path = ROOT / ".github" / "workflows" / "pages.yml"

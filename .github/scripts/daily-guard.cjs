@@ -6,6 +6,7 @@ const { MAX_PUBLISH_ATTEMPTS, failedPublishAttempts, workflowRuns } = require(".
 async function evaluateGuard(env, fetchImpl = fetch) {
   if (env.FORCE_RUN === "true") return { shouldRun: true, reason: "manual-force" };
   if (env.SUCCESS_CACHE_HIT === "true") return { shouldRun: false, reason: "already-delivered" };
+  if (env.BUDGET_STOP_CACHE_HIT === "true") return { shouldRun: false, reason: "budget-exhausted" };
   if (env.PHASE === "news") return { shouldRun: true, reason: "news-phase" };
   const [owner, repo] = env.GITHUB_REPOSITORY.split("/");
   const runs = await workflowRuns({
@@ -23,6 +24,10 @@ if (require.main === module) {
     if (!result.shouldRun && result.reason === "attempt-limit") {
       appendFileSync(process.env.GITHUB_STEP_SUMMARY,
         "Previous-day paper delivery reached its 3-attempt limit. Automatic retries are stopped for this digest date. The failure remains unresolved; a manual force run can retry after investigation.\n");
+    }
+    if (!result.shouldRun && result.reason === "budget-exhausted") {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+        "Collection previously exhausted today's DeepSeek budget. No collection or email was attempted. Delivery remains incomplete; a manual force run can resume after reviewing the budget, without clearing prior usage.\n");
     }
     console.log(JSON.stringify(result));
   }).catch((error) => { console.error(error.message); process.exitCode = 1; });
