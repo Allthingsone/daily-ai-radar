@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from .config import Settings
 from .db import Database
-from .paper_policy import PAPER_HEADING
+from .paper_policy import PAPER_CATEGORY_LABELS, PAPER_HEADING
 from .time_windows import PAPER_COLLECTION_VERSION, build_period_window, digest_end, digest_reference, news_snapshot_reference, paper_batch_info
 
 
@@ -80,6 +80,11 @@ def _text_section(title: str, items: List[Dict[str, Any]], empty_text: str = "�
                 f"   来源：{item['source_name']} | {item['url']}",
             ]
         )
+        if item.get("kind") == "paper":
+            lines.append(f"   分类：{PAPER_CATEGORY_LABELS.get(item.get('category'), '其他论文')}")
+            transfer_note = item.get("metadata", {}).get("transfer_note", "")
+            if transfer_note:
+                lines.append(f"   可借鉴：{transfer_note}")
     lines.append("")
     return lines
 
@@ -93,16 +98,23 @@ def _html_section(title: str, items: List[Dict[str, Any]], empty_text: str = "�
             metadata = item.get("metadata", {})
             summary = metadata.get("summary_zh") or item.get("summary", "")
             why = metadata.get("why_important", "")
+            paper_category = PAPER_CATEGORY_LABELS.get(item.get("category"), "其他论文") if item.get("kind") == "paper" else ""
+            transfer_note = metadata.get("transfer_note", "") if item.get("kind") == "paper" else ""
             cards.append(
                 '<article style="padding:16px 0;border-bottom:1px solid #e5e9f0">'
                 f'<h3 style="margin:0 0 8px;font-size:17px"><a href="{html.escape(item["url"], quote=True)}" '
                 'style="color:#155eef;text-decoration:none">'
                 f'{html.escape(item["title"])}</a></h3>'
-                f'<p style="margin:0 0 8px;color:#344054;line-height:1.65">{html.escape(str(summary))}</p>'
+                + (f'<p style="color:#667085">{html.escape(paper_category)}</p>' if paper_category else "")
+                + f'<p style="margin:0 0 8px;color:#344054;line-height:1.65">{html.escape(str(summary))}</p>'
                 + (
                     f'<p style="margin:0 0 8px;color:#175cd3"><b>为何重要：</b>{html.escape(str(why))}</p>'
                     if why
                     else ""
+                )
+                + (
+                    f'<p style="margin:0 0 8px;color:#175cd3"><b>可借鉴：</b>{html.escape(str(transfer_note))}</p>'
+                    if transfer_note else ""
                 )
                 + f'<small style="color:#667085">{html.escape(item["source_name"])} · '
                 f'DeepSeek 重要性 {float(item["score"]):.0f}</small></article>'

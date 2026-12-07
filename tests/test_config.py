@@ -30,10 +30,10 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(settings.papers.page_delay_seconds, 3.0)
         self.assertTrue(settings.llm.news_prompt_path.is_file())
         self.assertTrue(settings.llm.paper_triage_prompt_path.is_file())
-        self.assertEqual(settings.llm.prompt_version, "2026-11-02-v5")
+        self.assertEqual(settings.llm.prompt_version, "2026-12-07-v7")
         self.assertEqual(settings.llm.prompt_version, LLMSettings().prompt_version)
 
-    def test_embedding_retrieval_and_multimedia_categories_are_collected(self):
+    def test_language_retrieval_and_multimedia_categories_remain_collected(self):
         for papers in (load_settings().papers, PaperSettings()):
             for category in ("cs.RO", "cs.CL", "cs.IR", "cs.MM"):
                 self.assertIn(category, papers.categories)

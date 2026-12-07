@@ -85,7 +85,7 @@ llm:
   # 新闻与论文共享额度；避免输入量大时先撞 Token 上限，费用仍受 $1 约束。
   daily_token_limit: 1000000
   daily_cost_limit_usd: 1.00
-  prompt_version: 2026-11-02-v5
+  prompt_version: 2026-12-07-v7
   system_prompt_path: prompts/system.md
   news_prompt_path: prompts/news_screening.md
   paper_triage_prompt_path: prompts/paper_triage.md

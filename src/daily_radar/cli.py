@@ -33,7 +33,7 @@ from .verification import audit_database
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="daily-radar",
-        description="每日 AI 新闻、VLA/WAM 表征、重要 Embedding 模型与机械臂 Benchmark 论文雷达",
+        description="每日 AI 新闻与 VLA/WAM 泛化、鲁棒性及方法参考论文雷达",
     )
     parser.add_argument(
         "--config", default="", help="配置文件路径，默认 config/settings.yaml"

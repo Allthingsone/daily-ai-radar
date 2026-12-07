@@ -30,30 +30,47 @@ class StaticSiteTests(unittest.TestCase):
                 database.upsert_item(paper)
             old = deepcopy(papers[0])
             old.canonical_url += "-old-policy"
-            old.title = "Old driving-only decision must not enter the new feed"
-            old.category = "vision-language-navigation"
-            old.metadata["llm_screening"]["prompt_version"] = "2026-09-17-v4"
+            old.title = "Old embedding release must not enter the narrowed feed"
+            old.category = "embedding-model"
+            old.metadata["llm_screening"]["prompt_version"] = "2026-11-02-v5"
             database.upsert_item(old)
+            previous = deepcopy(papers[0])
+            previous.canonical_url += "-previous-v6"
+            previous.title = "Previous v6 decision must be screened again"
+            previous.metadata["llm_screening"]["prompt_version"] = "2026-12-07-v6"
+            database.upsert_item(previous)
             output = root / "site"
             build_static_site(settings, output, database=database, now=now)
             html = (output / "index.html").read_text(encoding="utf-8")
             for paper in papers:
                 self.assertIn(paper.title, html)
                 self.assertIn(PAPER_CATEGORY_LABELS[paper.category], html)
-            for label in ("VLA/WAM 相关性", "表征研究相关性", "Embedding 模型相关性", "机械臂基准相关性"):
+                if paper.category == "method-reference":
+                    self.assertIn(paper.metadata["transfer_note"], html)
+            for label in ("VLA/WAM 相关性", "方法借鉴价值", "泛化研究相关性", "鲁棒性研究相关性", "表征研究相关性", "失败经验学习相关性", "数据效率相关性"):
                 self.assertIn(label, html)
             self.assertNotIn(old.title, html)
+            self.assertNotIn(previous.title, html)
             self.assertNotIn("自动驾驶 / VLN 论文", html)
+            self.assertNotIn("重要 Embedding 模型", html)
+            self.assertNotIn("机械臂基准相关性", html)
             payload = json.loads((output / "data" / "latest.json").read_text(encoding="utf-8"))
             self.assertEqual(len(payload["papers_today"]), 4)
             self.assertEqual({row["category"] for row in payload["papers_today"]}, {paper.category for paper in papers})
             markdown = (output / "daily.md").read_text(encoding="utf-8")
             for paper in papers:
                 self.assertIn(paper.title, markdown)
+                if paper.category == "method-reference":
+                    self.assertIn("- 可借鉴：" + paper.metadata["transfer_note"], markdown)
             self.assertIn(PAPER_HEADING, markdown)
             self.assertNotIn(old.title, markdown)
+            self.assertNotIn(previous.title, markdown)
             rss = ET.parse(output / "feed.xml")
             self.assertEqual({item.findtext("title") for item in rss.findall("./channel/item")}, {paper.title for paper in papers})
+            descriptions = {item.findtext("title"): item.findtext("description") for item in rss.findall("./channel/item")}
+            for paper in papers:
+                if paper.category == "method-reference":
+                    self.assertIn("可借鉴：" + paper.metadata["transfer_note"], descriptions[paper.title])
 
     def test_builds_pages_snapshot_with_strict_today_papers(self):
         with tempfile.TemporaryDirectory() as directory:

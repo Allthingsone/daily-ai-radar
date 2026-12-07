@@ -80,6 +80,9 @@ def export_markdown(
             )
             if item.get("reasons"):
                 lines.append("- 入选理由：" + "；".join(item["reasons"]))
+            transfer_note = item.get("metadata", {}).get("transfer_note", "") if item["kind"] == "paper" else ""
+            if transfer_note:
+                lines.append("- 可借鉴：" + transfer_note)
             provenance = item.get("metadata", {}).get("provenance", {})
             if provenance:
                 lines.append(
@@ -115,7 +118,7 @@ def export_rss(
     channel = ET.SubElement(rss, "channel")
     ET.SubElement(channel, "title").text = "Daily AI Radar"
     ET.SubElement(channel, "description").text = (
-        "AI news, VLA/WAM representations, embedding releases and robot manipulation benchmarks"
+        "AI news, VLA/WAM generalization and robustness, and related control-learning methods"
     )
     ET.SubElement(channel, "link").text = channel_link
     ET.SubElement(channel, "lastBuildDate").text = format_datetime(
@@ -139,6 +142,9 @@ def export_rss(
             published_text = str(item["published_at"])
         ET.SubElement(entry, "pubDate").text = published_text
         description = item.get("metadata", {}).get("summary_zh") or item.get("summary", "")
+        transfer_note = item.get("metadata", {}).get("transfer_note", "") if item["kind"] == "paper" else ""
+        if transfer_note:
+            description += "\n可借鉴：" + transfer_note
         ET.SubElement(entry, "description").text = description
         ET.SubElement(entry, "category").text = _category_label(item)
     tree = ET.ElementTree(rss)

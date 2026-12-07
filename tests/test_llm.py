@@ -44,7 +44,7 @@ def make_item(kind="news"):
         summary=(
             "The model weights and benchmark results are now available."
             if kind == "news"
-            else "We study learned action representations in a VLA policy for robot manipulation."
+            else "We study learned action representations in a VLA policy for generalization to unseen objects and robust manipulation."
         ),
         url="https://example.com/item",
         canonical_url="https://example.com/item",
@@ -104,20 +104,22 @@ def paper_decision(**overrides):
         "selected": True,
         **dict.fromkeys(PAPER_FLAGS, False),
         "is_vla": True,
+        "is_generalization_research": True,
         "is_representation_research": True,
         "is_substantive_contribution": True,
         "importance_score": 85,
         "confidence": 0.9,
-        "category": "vla-representation",
-        "summary_zh": "研究 VLA 模型中的动作表征。",
-        "why_important": "通过实验分析动作表征对策略的影响。",
+        "category": "vla-generalization-robustness",
+        "summary_zh": "研究提升 VLA 泛化能力的动作表征。",
+        "why_important": "通过实验分析动作表征对新物体泛化的影响。",
+        "transfer_note": "",
         "evidence": ["learned action representations"],
         "tags": [],
         "dimension_scores": {
+            **dict.fromkeys(PAPER_DIMENSION_LABELS, 0),
             "vla_wam_relevance": 90,
+            "generalization_relevance": 90,
             "representation_relevance": 90,
-            "embedding_relevance": 0,
-            "manipulation_benchmark_relevance": 0,
             "method_novelty": 80,
             "evidence_quality": 80,
             "reproducibility": 60,
@@ -127,24 +129,55 @@ def paper_decision(**overrides):
     return value
 
 
+def method_reference_decision(**overrides):
+    value = paper_decision(
+        **dict.fromkeys(PAPER_FLAGS, False),
+        category="method-reference",
+        summary_zh="用成败差异选择机器人模仿学习的训练片段。",
+        why_important="提供可复用的失败样本选择机制。",
+        transfer_note="借鉴成败差异选择失败片段；对 VLA 泛化的作用仍需验证。",
+        dimension_scores={**dict.fromkeys(PAPER_DIMENSION_LABELS, 0), "transfer_relevance": 90},
+    )
+    value.update(
+        is_control_learning_research=True,
+        has_transferable_contribution=True,
+        is_failure_data_learning=True,
+        is_substantive_contribution=True,
+    )
+    value.update(overrides)
+    return value
+
+
 class DeepSeekScreenerTests(unittest.TestCase):
-    def test_paper_scope_requires_representation_or_an_independent_important_route(self):
+    def test_direct_paper_routes_require_vla_or_wam_and_generalization_or_robustness(self):
         cases = [
-            ("VLA representation without a major-release gate", {}, True),
-            ("WAM representation without language", {
-                "is_vla": False, "is_world_action_model": True, "category": "wam-representation",
+            ("VLA generalization", {}, True),
+            ("WAM generalization without language", {
+                "is_vla": False, "is_world_action_model": True, "category": "wam-generalization-robustness",
             }, True),
-            ("VLA alone is insufficient", {"is_representation_research": False}, False),
-            ("WAM alone is insufficient", {
+            ("VLA robustness without a generalization claim", {
+                "is_generalization_research": False, "is_robustness_research": True,
+            }, True),
+            ("representation, failure data and few-shot are preferences, not gates", {
+                "is_representation_research": False, "is_failure_data_learning": False,
+                "is_data_efficient": False,
+            }, True),
+            ("VLA representation alone is insufficient", {"is_generalization_research": False}, False),
+            ("WAM representation alone is insufficient", {
                 "is_vla": False, "is_world_action_model": True,
-                "is_representation_research": False, "category": "wam-representation",
+                "is_generalization_research": False, "category": "wam-generalization-robustness",
+            }, False),
+            ("failure data cannot replace the main research direction", {
+                "is_generalization_research": False, "is_failure_data_learning": True, "is_data_efficient": True,
             }, False),
             ("generic representation without VLA or WAM", {"is_vla": False}, False),
+            ("WAM flags cannot bypass the VLA category", {"is_vla": False, "is_world_action_model": True}, False),
+            ("VLA flags cannot bypass the WAM category", {"category": "wam-generalization-robustness"}, False),
             ("old driving or VLN flags cannot bypass the new gate", {
                 "is_vla": False, "is_mllm_vla": True, "is_autonomous_driving": True,
                 "is_vln": True, "is_indoor_navigation": True,
             }, False),
-            ("incidental representation mention", {"is_substantive_contribution": False}, False),
+            ("incidental generalization mention", {"is_substantive_contribution": False}, False),
             ("other category cannot borrow a valid VLA route", {"category": "other"}, False),
             ("model rejection remains rejected", {"selected": False}, False),
         ]
@@ -155,25 +188,62 @@ class DeepSeekScreenerTests(unittest.TestCase):
                 )
                 self.assertEqual(decision["selected"], expected)
 
-    def test_important_release_and_manipulation_benchmark_routes_are_independent(self):
-        for category, required in (
-            ("embedding-model", ("is_embedding_model", "is_model_release", "is_significant_contribution")),
-            ("manipulation-benchmark", ("is_robot_manipulation", "is_benchmark", "is_significant_contribution")),
+    def test_method_references_accept_each_topic_without_vla_wam_or_ood_experiments(self):
+        for topic in (
+            "is_failure_data_learning", "is_representation_research",
+            "is_credit_assignment_research", "is_data_efficient", "is_targeted_benchmark",
         ):
+            with self.subTest(topic=topic):
+                raw = method_reference_decision(is_failure_data_learning=False)
+                raw[topic] = True
+                decision = DeepSeekScreener._normalize_decision(raw, "paper")
+                self.assertTrue(decision["selected"])
+                self.assertEqual(decision["transfer_note"], raw["transfer_note"])
+                for flag in ("is_vla", "is_world_action_model", "is_generalization_research", "is_robustness_research"):
+                    self.assertFalse(decision["flags"][flag])
+                self.assertEqual(decision["dimensions"]["vla_wam_relevance"], 0)
+
+    def test_method_reference_requires_control_context_specific_utility_and_topic(self):
+        cases = [
+            ("generic representation outside control", {"is_control_learning_research": False}),
+            ("vague sample efficiency claim", {"has_transferable_contribution": False, "is_data_efficient": True}),
+            ("ordinary manipulation benchmark", {"is_failure_data_learning": False, "is_benchmark": True}),
+            ("incidental mechanism mention", {"is_substantive_contribution": False}),
+            ("model rejects item", {"selected": False}),
+            ("other category", {"category": "other"}),
+            ("reference flags cannot bypass the VLA route", {"category": "vla-generalization-robustness"}),
+        ]
+        for label, overrides in cases:
+            with self.subTest(label=label):
+                decision = DeepSeekScreener._normalize_decision(method_reference_decision(**overrides), "paper")
+                self.assertFalse(decision["selected"])
+
+    def test_selected_method_reference_requires_a_concrete_transfer_note(self):
+        for invalid in (None, "", " \n ", 42, True):
+            with self.subTest(invalid=invalid):
+                raw = method_reference_decision(transfer_note=invalid)
+                if invalid is None:
+                    raw.pop("transfer_note")
+                with self.assertRaisesRegex(LLMResponseError, "transfer_note"):
+                    DeepSeekScreener._normalize_decision(raw, "paper")
+        rejected = method_reference_decision(selected=False, transfer_note="")
+        self.assertFalse(DeepSeekScreener._normalize_decision(rejected, "paper")["selected"])
+        # A VLA paper without generalization experiments can still be a reference
+        # if it supplies a concrete control-learning mechanism.
+        self.assertTrue(DeepSeekScreener._normalize_decision(
+            method_reference_decision(is_vla=True), "paper"
+        )["selected"])
+
+    def test_old_independent_routes_cannot_bypass_the_narrowed_scope(self):
+        for legacy_flag in ("is_embedding_model", "is_model_release", "is_robot_manipulation", "is_benchmark"):
             raw = paper_decision(
-                category=category, is_vla=False, is_representation_research=False,
-                **dict.fromkeys(required, True),
+                is_vla=False, **{legacy_flag: True, "is_significant_contribution": True},
             )
-            with self.subTest(category=category):
-                self.assertTrue(DeepSeekScreener._normalize_decision(raw, "paper")["selected"])
-            for field in (*required, "is_substantive_contribution", "selected"):
-                with self.subTest(category=category, missing_gate=field):
-                    invalid = {**raw, field: False, "is_vla": True, "is_representation_research": True}
-                    # A valid VLA route must not bypass this category's gates.
-                    self.assertFalse(DeepSeekScreener._normalize_decision(invalid, "paper")["selected"])
+            with self.subTest(legacy_flag=legacy_flag):
+                self.assertFalse(DeepSeekScreener._normalize_decision(raw, "paper")["selected"])
 
     def test_legacy_paper_categories_are_not_current_routes(self):
-        for category in ("vla-policy", "vision-language-navigation", "world-model", "benchmark-dataset"):
+        for category in ("vla-policy", "vision-language-navigation", "world-model", "benchmark-dataset", "vla-representation", "wam-representation", "embedding-model", "manipulation-benchmark"):
             with self.subTest(category=category), self.assertRaisesRegex(LLMResponseError, "unsupported paper category"):
                 DeepSeekScreener._normalize_decision(paper_decision(category=category), "paper")
 
@@ -599,26 +669,51 @@ class DeepSeekScreenerTests(unittest.TestCase):
             self.assertEqual(stages["paper_triage"]["request_items"], 2)
             self.assertEqual(stages["paper_final"]["request_items"], 1)
 
-    def test_all_new_paper_routes_survive_two_stages_and_feed_filter(self):
+    def test_two_stage_feed_includes_direct_and_reference_routes_and_rejects_unrelated_topics(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "radar.db")
             database.initialize()
-            settings = llm_settings()
+            settings = llm_settings(paper_batch_size=20)
             calls = []
             specs = [
                 ("Tactile Representations in Vision-Language-Action Policies",
-                 "We analyze tactile representations in a VLA policy for manipulation.",
-                 "vla-representation", ("is_vla", "is_representation_research")),
+                 "We analyze tactile representations for VLA generalization to unseen objects.",
+                 "vla-generalization-robustness", ("is_vla", "is_generalization_research", "is_representation_research")),
                 ("Spatial Latent States in a World Action Model",
-                 "We compare spatial latent states for joint action and future observation prediction.",
-                 "wam-representation", ("is_world_action_model", "is_representation_research")),
+                 "We learn world action model latent states for robust control under visual distractors.",
+                 "wam-generalization-robustness", ("is_world_action_model", "is_robustness_research", "is_representation_research")),
+                ("Generalizing VLA Policies to New Tasks",
+                 "We evaluate VLA transfer to held-out tasks without a representation learning objective.",
+                 "vla-generalization-robustness", ("is_vla", "is_generalization_research")),
+                ("A Robustness Benchmark for World Action Models",
+                 "We compare world action models under execution perturbations with reusable evaluation protocols.",
+                 "wam-generalization-robustness", ("is_world_action_model", "is_robustness_research")),
+                ("Failure Selection for Robot Imitation Learning",
+                 "We select failed robot demonstrations by contrasting successful and unsuccessful action outcomes.",
+                 "method-reference", ("is_failure_data_learning",)),
+                ("Object Affordances for Manipulation",
+                 "We learn object affordance representations linking robot actions to environmental changes.",
+                 "method-reference", ("is_representation_research",)),
+                ("Learning Progress from Suboptimal Control Trajectories",
+                 "We localize consequential actions using task progress supervision in offline robot reinforcement learning.",
+                 "method-reference", ("is_credit_assignment_research",)),
+                ("Requesting Corrections under an Interaction Budget",
+                 "We select robot states for human correction using uncertainty under a fixed interaction budget.",
+                 "method-reference", ("is_data_efficient",)),
+                ("Action-Level Failure Annotations for Manipulation",
+                 "We provide manipulation failure events linked to action segments for evaluating recovery and task progress.",
+                 "method-reference", ("is_targeted_benchmark",)),
                 ("Multilingual Multimodal Embedding Model Release",
                  "We release a reusable embedding model with broad multilingual retrieval gains and public weights.",
-                 "embedding-model", ("is_embedding_model", "is_model_release", "is_significant_contribution")),
-                ("A Benchmark for Long-Horizon Bimanual Manipulation",
-                 "We introduce a bimanual manipulation benchmark with reusable protocols and systematic baseline comparisons.",
-                 "manipulation-benchmark", ("is_robot_manipulation", "is_benchmark", "is_significant_contribution")),
+                 "other", ()),
+                ("Compressing VLA Action Tokens",
+                 "We compress action representations in a VLA policy solely for faster inference.",
+                 "vla-generalization-robustness", ("is_vla", "is_representation_research")),
+                ("A Larger Robot Task Leaderboard",
+                 "We add more robot manipulation tasks and report aggregate success rates.",
+                 "method-reference", ()),
             ]
+            accepted_count = 9
             papers = [make_item("paper") for _ in specs]
             final_decisions = []
             for index, (item, spec) in enumerate(zip(papers, specs)):
@@ -627,18 +722,21 @@ class DeepSeekScreenerTests(unittest.TestCase):
                 flags = dict.fromkeys(PAPER_FLAGS, False)
                 flags.update(dict.fromkeys(active_flags, True))
                 flags["is_substantive_contribution"] = True
+                if category == "method-reference":
+                    flags["is_control_learning_research"] = True
+                    flags["has_transferable_contribution"] = bool(active_flags)
                 dimensions = dict.fromkeys(PAPER_DIMENSION_LABELS, 0)
                 dimensions.update(method_novelty=80, evidence_quality=80, reproducibility=60)
-                if index < 2:
-                    dimensions.update(vla_wam_relevance=100, representation_relevance=100)
-                elif index == 2:
-                    dimensions["embedding_relevance"] = 100
-                else:
-                    dimensions["manipulation_benchmark_relevance"] = 100
+                dimensions.update(vla_wam_relevance=100 if flags["is_vla"] or flags["is_world_action_model"] else 0,
+                                  transfer_relevance=90 if flags["has_transferable_contribution"] else 0,
+                                  generalization_relevance=100 if index in (0, 2) else 0,
+                                  robustness_relevance=100 if index in (1, 3) else 0,
+                                  representation_relevance=100 if flags["is_representation_research"] else 0)
                 final_decisions.append(paper_decision(
                     id=f"p001-{index:03d}",
                     **flags, category=category, evidence=[item.summary.rstrip(".")],
                     dimension_scores=dimensions,
+                    transfer_note=f"借鉴 {item.title} 中的方法；VLA/WAM 迁移仍需验证。" if category == "method-reference" else "",
                 ))
             contents = [
                 {"items": [
@@ -668,20 +766,23 @@ class DeepSeekScreenerTests(unittest.TestCase):
             self.assertEqual(len(calls), 2)
             for call in calls:
                 prompt = call["messages"][1]["content"]
-                for route in ("VLA/WAM", "embedding", "机械臂", "表征"):
+                for route in ("VLA/WAM", "泛化", "鲁棒性", "失败", "表征", "方法参考", "信用分配", "预算"):
                     self.assertIn(route, prompt)
                 for item in papers:
                     self.assertIn(item.title, prompt)
-            for item, spec in zip(screened, specs):
-                self.assertTrue(item.metadata["llm_screening"]["selected"])
+            for index, (item, spec) in enumerate(zip(screened, specs)):
+                self.assertEqual(item.metadata["llm_screening"]["selected"], index < accepted_count)
                 self.assertEqual(item.category, spec[2])
+                if 4 <= index < accepted_count:
+                    self.assertIn("迁移仍需验证", item.metadata["transfer_note"])
+                    self.assertFalse(item.metadata["llm_screening"]["flags"]["is_vla"])
                 database.upsert_item(item)
             stored = database.list_items(
                 kind="paper", eligible_only=True, verified_only=True,
                 prompt_version=settings.prompt_version,
             )
-            self.assertEqual({item["title"] for item in stored}, {item.title for item in papers})
-            self.assertEqual(papers[2].component_scores["vla_wam_relevance"], 0)
+            self.assertEqual({item["title"] for item in stored}, {item.title for item in papers[:accepted_count]})
+            self.assertEqual(papers[2].component_scores["representation_relevance"], 0)
             self.assertEqual(papers[0].score, 85)
 
     def test_daily_token_limit_stops_before_network_call(self):

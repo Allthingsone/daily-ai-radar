@@ -29,6 +29,9 @@
 
     <h3><a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.title }}</a></h3>
     <p class="summary">{{ item.metadata.summary_zh or item.summary or '该来源未提供摘要。' }}</p>
+    {% if item.kind == 'paper' and item.metadata.transfer_note %}
+    <p class="summary"><strong>可借鉴：</strong>{{ item.metadata.transfer_note }}</p>
+    {% endif %}
 
     <div class="provenance-strip">
       <span class="provenance-kicker">来源凭据</span>
@@ -113,7 +116,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <meta name="description" content="每日 AI 重大发布与热议，以及 VLA/WAM 表征研究、重要 Embedding 模型发布和机械臂 Benchmark 论文雷达。">
+    <meta name="description" content="每日 AI 重大发布与热议，以及 VLA/WAM 泛化与鲁棒性及方法参考论文雷达。">
     {% if site_url %}<link rel="canonical" href="{{ site_url }}">{% endif %}
     <link rel="alternate" type="application/rss+xml" title="Daily AI Radar RSS" href="./feed.xml">
     <title>Daily AI Radar · 每日 AI 情报</title>
@@ -143,7 +146,7 @@
             <p class="eyebrow">INTELLIGENCE, NOT NOISE</p>
             <h1>追踪重大 AI 发布与社区热议，<em>以及前一日公告的领域论文。</em></h1>
             <p class="hero-description">
-              新闻中，模型只收重大基座大模型/多模态模型，数据集与 Benchmark 只收自动驾驶，科研成果须同时重要且有可验证热度；另收录高价值社区讨论。论文关注 VLA/WAM 中的各类表征研究、重要 Embedding 模型发布，以及机械臂领域的重要 Benchmark。
+              新闻中，模型只收重大基座大模型/多模态模型，数据集与 Benchmark 只收自动驾驶，科研成果须同时重要且有可验证热度；另收录高价值社区讨论。论文关注 VLA/WAM 的泛化与鲁棒性，并收录可直接借鉴的失败学习、控制表征、信用分配、数据收集与定向评测方法。
             </p>
           </div>
           <aside class="snapshot-card">
@@ -181,7 +184,7 @@
             </button>
             <button type="button" data-kind-button="paper" role="tab" aria-selected="false">
               <span class="tab-index">P</span>
-              <span><b>VLA/WAM · Embedding · 机械臂</b><small>Research radar</small></span>
+              <span><b>VLA/WAM · 泛化与鲁棒性 · 方法参考</b><small>Research radar</small></span>
               <em>{{ papers|length }}</em>
             </button>
           </div>
@@ -222,7 +225,7 @@
 
           <section class="content-panel" data-kind-panel="paper" data-local-date="{{ paper_today_window.local_date }}" data-empty-message="{{ paper_batch.message }}" hidden>
             <header class="section-heading">
-              <div><span>02</span><h2>VLA/WAM 表征、重要 Embedding 模型与机械臂 Benchmark 论文</h2></div>
+              <div><span>02</span><h2>VLA/WAM 泛化与鲁棒性及方法参考论文</h2></div>
               <p><b data-result-count>{{ stats.papers_today }}</b> 条结果 · <i data-period-label>{{ paper_today_window.label }}</i></p>
             </header>
             <div class="item-list">

@@ -109,35 +109,39 @@ def build_demo_items() -> List[RadarItem]:
             "We learn shared action tokens for vision-language-action policies. "
             "Controlled experiments study cross-embodiment transfer for robot arm manipulation.",
             4,
-            "vla-representation", ("is_vla", "is_representation_research"),
+            "vla-generalization-robustness", ("is_vla", "is_generalization_research", "is_representation_research"),
+            "",
         ),
         (
             "wam-world-state",
             "[演示论文] Spatial State Representations for World Action Models",
             "A world action model jointly predicts robot actions and future observations. "
-            "We compare spatial and visual latent states for policy learning and dynamics prediction.",
+            "We learn action-relevant latent states that remain robust to visual distractors.",
             11,
-            "wam-representation", ("is_world_action_model", "is_representation_research"),
+            "wam-generalization-robustness", ("is_world_action_model", "is_robustness_research", "is_representation_research"),
+            "",
         ),
         (
-            "multimodal-embedding",
-            "[演示论文] Universal Multimodal Embedding Model Technical Report",
-            "We release a reusable text, image and video embedding model with public weights. "
-            "Systematic multilingual retrieval evaluations show substantial gains across tasks.",
+            "failure-representation-reference",
+            "[演示论文] Selecting Failure Experience with Action-Effect Representations",
+            "We select failed manipulation demonstrations using action-effect representations. "
+            "Selected failure segments improve imitation learning with a fixed demonstration budget.",
             27,
-            "embedding-model", ("is_embedding_model", "is_model_release", "is_significant_contribution"),
+            "method-reference", ("is_control_learning_research", "has_transferable_contribution", "is_representation_research", "is_failure_data_learning", "is_data_efficient"),
+            "演示：借鉴动作后果表征筛选失败片段；迁移到 VLA/WAM 的效果仍需验证。",
         ),
         (
-            "manipulation-benchmark",
-            "[演示论文] A Reproducible Benchmark for Bimanual Robot Manipulation",
-            "We introduce a robot arm manipulation benchmark spanning diverse long-horizon tasks. "
-            "Reusable protocols and systematic baseline comparisons evaluate robustness and generalization.",
+            "failure-event-dataset-reference",
+            "[演示论文] Annotated Failure Events for Robot Learning",
+            "We release robot manipulation trajectories with action-level failure and recovery annotations. "
+            "The annotations support progress prediction and correction evaluation.",
             31,
-            "manipulation-benchmark", ("is_robot_manipulation", "is_benchmark", "is_significant_contribution"),
+            "method-reference", ("is_control_learning_research", "has_transferable_contribution", "is_targeted_benchmark"),
+            "演示：借鉴失败事件及动作标注评测恢复过程；尚未验证 VLA/WAM 策略收益。",
         ),
     ]
     papers: List[RadarItem] = []
-    for index, (slug, title, abstract, hours_ago, category, active_flags) in enumerate(paper_specs):
+    for index, (slug, title, abstract, hours_ago, category, active_flags, transfer_note) in enumerate(paper_specs):
         item = _base_item(
             "paper", slug, title, abstract, hours_ago, "arXiv 演示数据", "paper-api"
         )
@@ -156,17 +160,24 @@ def build_demo_items() -> List[RadarItem]:
         item.is_important = True
         item.tags = ["DEMO", category]
         item.component_scores = dict.fromkeys(PAPER_DIMENSION_LABELS, 0)
-        relevance = (
-            ("vla_wam_relevance", "representation_relevance") if index < 2
-            else ("embedding_relevance",) if index == 2
-            else ("manipulation_benchmark_relevance",)
-        )
-        item.component_scores.update(dict.fromkeys(relevance, 90))
+        if "is_vla" in active_flags or "is_world_action_model" in active_flags:
+            item.component_scores["vla_wam_relevance"] = 90
+        for flag, dimension in (
+            ("is_generalization_research", "generalization_relevance"),
+            ("is_robustness_research", "robustness_relevance"),
+            ("is_representation_research", "representation_relevance"),
+            ("is_failure_data_learning", "failure_learning_relevance"),
+            ("is_data_efficient", "data_efficiency_relevance"),
+            ("has_transferable_contribution", "transfer_relevance"),
+        ):
+            if flag in active_flags:
+                item.component_scores[dimension] = 90
         item.component_scores.update(method_novelty=80, evidence_quality=80, reproducibility=60)
         flags = dict.fromkeys(PAPER_FLAGS, False)
         flags.update(dict.fromkeys(active_flags, True))
         flags["is_substantive_contribution"] = True
         item.metadata["summary_zh"] = "离线演示：" + PAPER_CATEGORY_LABELS[category] + "，非真实论文。"
+        item.metadata["transfer_note"] = transfer_note
         item.reasons = ["离线演示数据，不代表真实模型筛选结果"]
         item.metadata["llm_screening"] = {
             "selected": True, "rule_version": LLM_SCREENING_RULE_VERSION,

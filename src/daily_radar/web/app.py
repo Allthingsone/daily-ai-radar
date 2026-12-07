@@ -122,7 +122,7 @@ def create_app(config_path: str = "") -> FastAPI:
 
     app = FastAPI(
         title="Daily AI Radar",
-        description="AI news, VLA/WAM representations, embedding releases and robot manipulation benchmarks",
+        description="AI news and VLA/WAM generalization and robustness research",
         version=__version__,
     )
     app.mount(

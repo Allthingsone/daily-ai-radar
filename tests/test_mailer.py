@@ -1,3 +1,4 @@
+import html
 import tempfile
 import unittest
 from dataclasses import replace
@@ -8,6 +9,7 @@ from daily_radar.config import load_settings
 from daily_radar.db import Database
 from daily_radar.time_windows import PAPER_COLLECTION_VERSION
 from daily_radar.mailer import send_daily_email
+from daily_radar.paper_policy import PAPER_HEADING
 from daily_radar.sample import build_demo_items
 
 
@@ -41,8 +43,9 @@ class MailerTests(unittest.TestCase):
             database = Database(Path(directory) / "radar.db")
             database.initialize()
             now = datetime(2026, 8, 29, 1, 0, tzinfo=timezone.utc)
-            news, paper = build_demo_items()[0], build_demo_items()[4]
-            for item in (news, paper):
+            news, paper, reference = build_demo_items()[0], build_demo_items()[4], build_demo_items()[6]
+            reference.metadata["transfer_note"] = "借鉴失败片段的<状态—动作>监督；迁移到 VLA 尚待验证。"
+            for item in (news, paper, reference):
                 item.metadata["demo"] = False
                 item.metadata["paper_collection_version"] = PAPER_COLLECTION_VERSION
                 item.metadata["provenance"] = {"status": "verified-primary"}
@@ -74,11 +77,15 @@ class MailerTests(unittest.TestCase):
             self.assertEqual(smtp.login_args, ("radar@example.com", "smtp-auth-code"))
             self.assertEqual(smtp.message["To"], "radar@example.com")
             self.assertEqual(result["news"], 1)
-            self.assertEqual(result["papers"], 1)
+            self.assertEqual(result["papers"], 2)
             for content_type in ("plain", "html"):
                 body = smtp.message.get_body(preferencelist=(content_type,)).get_content()
-                for label in ("VLA/WAM 表征", "重要 Embedding 模型", "机械臂 Benchmark 论文"):
-                    self.assertIn(label, body)
+                self.assertIn(PAPER_HEADING, body)
+                self.assertIn("方法参考", body)
+                note = reference.metadata["transfer_note"]
+                self.assertIn(html.escape(note) if content_type == "html" else note, body)
+                self.assertNotIn("重要 Embedding 模型", body)
+                self.assertNotIn("机械臂 Benchmark 论文", body)
             self.assertNotIn("smtp-auth-code", smtp.message.as_string())
 
 

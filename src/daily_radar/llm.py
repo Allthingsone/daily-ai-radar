@@ -15,7 +15,12 @@ from .config import LLMSettings
 from .db import Database
 from .eligibility import LLM_SCREENING_RULE_VERSION
 from .models import RadarItem
-from .paper_policy import PAPER_CATEGORY_LABELS, PAPER_DIMENSION_LABELS, PAPER_FLAGS
+from .paper_policy import (
+    PAPER_CATEGORY_LABELS,
+    PAPER_DIMENSION_LABELS,
+    PAPER_FLAGS,
+    PAPER_REFERENCE_TOPIC_FLAGS,
+)
 from .processing.normalize import unique_preserving_order
 
 
@@ -592,6 +597,7 @@ class DeepSeekScreener:
                     "category": "not-relevant" if kind == "news" else "other",
                     "summary_zh": "",
                     "why_important": "",
+                    **({"transfer_note": ""} if kind == "paper" else {}),
                     "evidence": [],
                     "tags": [],
                     "dimension_scores": (
@@ -1028,6 +1034,7 @@ class DeepSeekScreener:
         score = _bounded_number(raw.get("importance_score"), 0, 100)
         confidence = _bounded_number(raw.get("confidence"), 0, 1)
         category = _clean_string(raw.get("category"), 80)
+        transfer_note = _clean_string(raw.get("transfer_note"), 500) if kind == "paper" else ""
         allowed_categories = NEWS_CATEGORIES if kind == "news" else PAPER_CATEGORIES
         if category not in allowed_categories:
             raise LLMResponseError(f"unsupported {kind} category: {category}")
@@ -1101,20 +1108,18 @@ class DeepSeekScreener:
             flags = {
                 name: _required_bool(raw.get(name), name) for name in PAPER_FLAGS
             }
+            generalization_or_robustness = (
+                flags["is_generalization_research"] or flags["is_robustness_research"]
+            )
             route_gate = {
-                "vla-representation": (
-                    flags["is_vla"] and flags["is_representation_research"]
-                ),
-                "wam-representation": (
-                    flags["is_world_action_model"] and flags["is_representation_research"]
-                ),
-                "embedding-model": (
-                    flags["is_embedding_model"] and flags["is_model_release"]
-                    and flags["is_significant_contribution"]
-                ),
-                "manipulation-benchmark": (
-                    flags["is_robot_manipulation"] and flags["is_benchmark"]
-                    and flags["is_significant_contribution"]
+                "vla-generalization-robustness": flags["is_vla"] and generalization_or_robustness,
+                "wam-generalization-robustness": flags["is_world_action_model"] and generalization_or_robustness,
+                # Related methods need an actionable control-learning connection,
+                # but need not have been evaluated on VLA/WAM or OOD tasks yet.
+                "method-reference": (
+                    flags["is_control_learning_research"]
+                    and flags["has_transferable_contribution"]
+                    and any(flags[name] for name in PAPER_REFERENCE_TOPIC_FLAGS)
                 ),
                 "other": False,
             }[category]
@@ -1141,6 +1146,8 @@ class DeepSeekScreener:
             )
         if selected and not evidence:
             raise LLMResponseError("selected items need evidence from the supplied text")
+        if selected and kind == "paper" and category == "method-reference" and not transfer_note:
+            raise LLMResponseError("selected method-reference papers need transfer_note")
         if any(len(phrase.split()) > 20 for phrase in evidence):
             raise LLMResponseError("evidence excerpts must not exceed 20 words")
         return {
@@ -1150,6 +1157,7 @@ class DeepSeekScreener:
             "category": category,
             "summary_zh": summary_zh,
             "why_important": why_important,
+            **({"transfer_note": transfer_note} if kind == "paper" else {}),
             "evidence": evidence,
             "tags": _clean_string_list(raw.get("tags"), 6, 60),
             "dimensions": dimensions,
@@ -1169,6 +1177,8 @@ class DeepSeekScreener:
         item.is_important = False
         item.metadata["summary_zh"] = decision["summary_zh"]
         item.metadata["why_important"] = decision["why_important"]
+        if kind == "paper":
+            item.metadata["transfer_note"] = decision.get("transfer_note", "")
         item.metadata["llm_screening"] = {
             "rule_version": LLM_SCREENING_RULE_VERSION,
             "provider": "deepseek",

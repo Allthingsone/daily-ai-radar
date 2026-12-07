@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Focus papers on substantive VLA/WAM generalization or robustness, with a separate method-reference route for directly useful robot/control-learning work on failure data, control representations, credit assignment, data collection and targeted evaluation.
+- Require a concrete transfer note for method references, without requiring prior VLA/WAM or OOD experiments; expose the note in pages, email and exports and distinguish proposed transfer from demonstrated results.
+- Remove independent generic embedding-release and manipulation-benchmark routes; synchronize both prompts, schema gates, relevance scores, display labels and fixtures under prompt version `2026-12-07-v7`, while preserving the news policy.
+- Add a research reading map covering action-relevant representations, learning from failure, correction, hindsight relabeling, representation readout and targeted data collection.
+
 - Add QbitAI and AI Era public website articles from their WordPress APIs, preserving the existing news scope, 48-hour window and semantic gates; publisher popularity never becomes article heat.
 - Remove the optional Zhihu collector and secret configuration at the user's request; retain QbitAI, AI Era and Juejin without adding a news-data subscription.
 - Document the curated domestic publisher list and source access limits.
