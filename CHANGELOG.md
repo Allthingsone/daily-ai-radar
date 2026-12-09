@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Checkpoint valid individual decisions before handling malformed fields or missing rows; retry only affected items in both paper triage and strict screening, preserving exact-evidence validation and bounded retries.
+- Restore the latest radar database only after same-day/replay cache lookups miss, so unchanged news in overlapping 48-hour windows reuse validated decisions while daily usage and delivery guards remain date-scoped.
+- Log pending strict-screening counts, preserve the v7 prompt/cache identity, and offer a forced opt-in 2M Token / USD 2 recovery ceiling including earlier usage; scheduled defaults remain 1M Token / USD 1.
+- Pin the Python 3.9 compatibility test to Ubuntu 22.04 and let Python 3.12 CI complete independently.
+
 - Focus papers on substantive VLA/WAM generalization or robustness, with a separate method-reference route for directly useful robot/control-learning work on failure data, control representations, credit assignment, data collection and targeted evaluation.
 - Require a concrete transfer note for method references, without requiring prior VLA/WAM or OOD experiments; expose the note in pages, email and exports and distinguish proposed transfer from demonstrated results.
 - Remove independent generic embedding-release and manipulation-benchmark routes; synchronize both prompts, schema gates, relevance scores, display labels and fixtures under prompt version `2026-12-07-v7`, while preserving the news policy.

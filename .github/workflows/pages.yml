@@ -18,7 +18,7 @@ on:
         default: false
         type: boolean
       rerun_budget:
-        description: Allow this forced run a 1M Token / USD 1.50 daily ceiling
+        description: Allow this forced run a 2M Token / USD 2 daily ceiling (includes prior usage)
         required: false
         default: false
         type: boolean
@@ -175,6 +175,7 @@ jobs:
             daily-radar-state-${{ runner.os }}-${{ steps.usage-date.outputs.value }}-${{ github.run_id }}-
             daily-radar-state-${{ runner.os }}-${{ steps.usage-date.outputs.value }}-
             daily-radar-state-${{ runner.os }}-${{ steps.usage-date.outputs.digest_date }}-
+            daily-radar-state-${{ runner.os }}-
 
       - name: Configure GitHub Pages
         if: steps.daily-guard.outputs.should_run == 'true'
@@ -207,9 +208,9 @@ jobs:
           github.event_name == 'workflow_dispatch' &&
           inputs.force && inputs.rerun_budget
         run: |
-          echo "DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT=1000000" >> "$GITHUB_ENV"
-          echo "DAILY_RADAR_LLM_DAILY_COST_LIMIT_USD=1.50" >> "$GITHUB_ENV"
-          echo "Manual rerun only: daily ceiling is 1M Token / USD 1.50; prior usage remains counted."
+          echo "DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT=2000000" >> "$GITHUB_ENV"
+          echo "DAILY_RADAR_LLM_DAILY_COST_LIMIT_USD=2.00" >> "$GITHUB_ENV"
+          echo "Manual rerun only: daily ceiling is 2M Token / USD 2; prior usage remains counted."
 
       - name: Pre-screen verified news
         id: collect-news

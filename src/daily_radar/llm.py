@@ -65,7 +65,7 @@ class LLMResponseError(RuntimeError):
     pass
 
 
-class LLMEvidenceRecoveryError(LLMResponseError):
+class LLMItemRecoveryError(LLMResponseError):
     """An isolated item exhausted retries; do not retry its successful siblings."""
 
 
@@ -322,6 +322,14 @@ class DeepSeekScreener:
             for item in papers
             if bool(item.metadata.get("paper_triage", {}).get("candidate"))
         ]
+        cached = sum(
+            self.database.screening_checkpoint(self._checkpoint_key(item, "paper")) is not None
+            for item in final_candidates
+        )
+        print(
+            f"[paper-screening] total={len(papers)} candidates={len(final_candidates)} "
+            f"validated={cached} pending={len(final_candidates) - cached}", flush=True,
+        )
         self.screen(final_candidates, "paper")
         return papers
 
@@ -365,8 +373,8 @@ class DeepSeekScreener:
         prompt = base_prompt
         if validation_feedback:
             prompt += (
-                "\n\n重试修正要求：该候选的上一次响应未通过原文证据校验。"
-                + f"错误为：{validation_feedback}。请从本次提供的原文逐字摘录证据，"
+                "\n\n重试修正要求：该候选的上一次响应未通过逐项校验。"
+                + f"错误为：{validation_feedback}。请检查字段，并从给定原文逐字摘录不超过 20 词的证据，"
                 + "并使用本次候选 ID，仅返回完整 JSON。"
             )
         last_error: Optional[Exception] = None
@@ -375,31 +383,40 @@ class DeepSeekScreener:
             print(f"[screen-{kind}] batch={batch_label} items={len(batch)} attempt={attempt + 1}", flush=True)
             try:
                 content = self._invoke(prompt, purpose, len(batch), kind)
-                decisions = self._parse_decisions(content, identifiers, kind, batch)
+                entries = self._response_entries(content, identifiers, allow_missing=True)
+                decisions = [None] * len(batch)
                 invalid = []
-                for index, (item, decision) in enumerate(zip(batch, decisions)):
+                for index, (item, identifier) in enumerate(zip(batch, identifiers)):
                     try:
+                        if identifier not in entries:
+                            raise LLMResponseError(f"DeepSeek omitted candidate id: {identifier}")
+                        decision = self._normalize_decision(
+                            entries[identifier], kind,
+                            verified_heat_signal=_has_verifiable_heat_signal(item) if kind == "news" else False,
+                            community_source=kind == "news" and item.source_type == "community",
+                        )
                         self._validate_evidence([item], [decision])
                     except LLMResponseError as exc:
                         if len(batch) == 1:
                             raise
-                        print(f"[screen-{kind}] isolate invalid evidence: {exc}", flush=True)
+                        print(f"[screen-{kind}] isolate invalid item: {exc}", flush=True)
                         invalid.append((index, str(exc)))
                     else:
+                        decisions[index] = decision
                         self.database.save_screening_checkpoint(keys[index], decision)
-                # A bad excerpt must not re-bill the other valid decisions.
-                # The isolated item still has to pass the same strict checks.
+                # Validate and checkpoint each item before retrying any sibling:
+                # malformed flags/scores/excerpts must not re-bill valid items.
                 for index, feedback in invalid:
                     try:
                         decisions[index] = self._screen_batch(
                             [batch[index]], kind, f"{batch_label}e{index}", feedback
                         )[0]
                     except LLMResponseError as exc:
-                        raise LLMEvidenceRecoveryError(str(exc)) from exc
+                        raise LLMItemRecoveryError(str(exc)) from exc
                 return decisions
             except LLMBudgetExceeded:
                 raise
-            except LLMEvidenceRecoveryError:
+            except LLMItemRecoveryError:
                 raise
             except LLMOutputTruncated as exc:
                 print(f"[screen-{kind}] batch={batch_label} truncated: {exc}", flush=True)
@@ -435,7 +452,8 @@ class DeepSeekScreener:
         )
 
     def _triage_paper_batch(
-        self, batch: Sequence[RadarItem], batch_label: str
+        self, batch: Sequence[RadarItem], batch_label: str,
+        validation_feedback: str = "",
     ) -> List[Dict[str, Any]]:
         keys = [self._checkpoint_key(item, "paper-triage") for item in batch]
         saved = [self.database.screening_checkpoint(key) for key in keys]
@@ -452,6 +470,11 @@ class DeepSeekScreener:
         ]
         base_prompt = self._build_paper_triage_prompt(batch, identifiers)
         prompt = base_prompt
+        if validation_feedback:
+            prompt += (
+                "\n\n重试修正要求：该候选未通过校验：" + validation_feedback
+                + "。请使用本次候选 ID，逐项返回 id、candidate、confidence。"
+            )
         last_error: Optional[Exception] = None
         for attempt in range(self.settings.max_retries + 1):
             purpose = (
@@ -467,11 +490,33 @@ class DeepSeekScreener:
                     thinking_enabled=False,
                     output_cap=self.settings.paper_triage_max_output_tokens,
                 )
-                decisions = self._parse_triage_decisions(content, identifiers)
-                for key, decision in zip(keys, decisions):
-                    self.database.save_screening_checkpoint(key, decision)
+                entries = self._response_entries(content, identifiers, allow_missing=True)
+                decisions = [None] * len(batch)
+                invalid = []
+                for index, identifier in enumerate(identifiers):
+                    try:
+                        if identifier not in entries:
+                            raise LLMResponseError(f"DeepSeek omitted paper triage id: {identifier}")
+                        decision = self._normalize_triage_decision(entries[identifier])
+                    except LLMResponseError as exc:
+                        if len(batch) == 1:
+                            raise
+                        print(f"[paper-triage] isolate invalid item: {exc}", flush=True)
+                        invalid.append((index, str(exc)))
+                    else:
+                        decisions[index] = decision
+                        self.database.save_screening_checkpoint(keys[index], decision)
+                for index, feedback in invalid:
+                    try:
+                        decisions[index] = self._triage_paper_batch(
+                            [batch[index]], f"{batch_label}e{index}", feedback
+                        )[0]
+                    except LLMResponseError as exc:
+                        raise LLMItemRecoveryError(str(exc)) from exc
                 return decisions
             except LLMBudgetExceeded:
+                raise
+            except LLMItemRecoveryError:
                 raise
             except LLMOutputTruncated as exc:
                 print(f"[paper-triage] batch={batch_label} truncated: {exc}", flush=True)
@@ -936,91 +981,41 @@ class DeepSeekScreener:
             }
         )
 
-    def _parse_decisions(
-        self,
-        content: str,
-        identifiers: Sequence[str],
-        kind: str,
-        batch: Sequence[RadarItem],
-    ) -> List[Dict[str, Any]]:
+    @staticmethod
+    def _response_entries(
+        content: str, identifiers: Sequence[str], *, allow_missing: bool = False,
+    ) -> Dict[str, Dict[str, Any]]:
         cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
         try:
             payload = json.loads(cleaned)
         except json.JSONDecodeError as exc:
-            raise LLMResponseError(
-                "DeepSeek screening output is not valid JSON"
-            ) from exc
+            raise LLMResponseError("DeepSeek screening output is not valid JSON") from exc
         entries = payload.get("items") if isinstance(payload, dict) else None
         if not isinstance(entries, list):
             raise LLMResponseError("screening JSON must contain an items array")
         by_id: Dict[str, Dict[str, Any]] = {}
+        expected = set(identifiers)
         for raw in entries:
             if not isinstance(raw, dict):
                 raise LLMResponseError("every screening item must be an object")
             identifier = raw.get("id")
             if not isinstance(identifier, str) or identifier in by_id:
                 raise LLMResponseError("screening item id is missing or duplicated")
+            if identifier not in expected:
+                raise LLMResponseError("DeepSeek changed or added candidate ids")
             by_id[identifier] = raw
-        if set(by_id) != set(identifiers):
-            raise LLMResponseError("DeepSeek changed, omitted, or added candidate ids")
-        return [
-            self._normalize_decision(
-                by_id[identifier],
-                kind,
-                verified_heat_signal=(
-                    _has_verifiable_heat_signal(item) if kind == "news" else False
-                ),
-                community_source=(
-                    kind == "news" and item.source_type == "community"
-                ),
-            )
-            for identifier, item in zip(identifiers, batch)
-        ]
+        if not allow_missing and set(by_id) != expected:
+            raise LLMResponseError("DeepSeek omitted candidate ids")
+        return by_id
 
     @staticmethod
-    def _parse_triage_decisions(
-        content: str, identifiers: Sequence[str]
-    ) -> List[Dict[str, Any]]:
-        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
-        try:
-            payload = json.loads(cleaned)
-        except json.JSONDecodeError as exc:
-            raise LLMResponseError(
-                "DeepSeek paper triage output is not valid JSON"
-            ) from exc
-        entries = payload.get("items") if isinstance(payload, dict) else None
-        if not isinstance(entries, list):
-            raise LLMResponseError("paper triage JSON must contain an items array")
-        by_id: Dict[str, Dict[str, Any]] = {}
-        for raw in entries:
-            if not isinstance(raw, dict):
-                raise LLMResponseError("every paper triage item must be an object")
-            identifier = raw.get("id")
-            if not isinstance(identifier, str) or identifier in by_id:
-                raise LLMResponseError("paper triage item id is missing or duplicated")
-            if set(raw) != {"id", "candidate", "confidence"}:
-                raise LLMResponseError(
-                    "paper triage items may only contain id, candidate, confidence"
-                )
-            by_id[identifier] = raw
-        if set(by_id) != set(identifiers):
-            raise LLMResponseError(
-                "DeepSeek changed, omitted, or added paper triage ids"
-            )
-        return [
-            {
-                "candidate": _required_bool(
-                    by_id[identifier].get("candidate"), "candidate"
-                ),
-                "confidence": round(
-                    _bounded_number(
-                        by_id[identifier].get("confidence"), 0, 1
-                    ),
-                    4,
-                ),
-            }
-            for identifier in identifiers
-        ]
+    def _normalize_triage_decision(raw: Dict[str, Any]) -> Dict[str, Any]:
+        if set(raw) != {"id", "candidate", "confidence"}:
+            raise LLMResponseError("paper triage items may only contain id, candidate, confidence")
+        return {
+            "candidate": _required_bool(raw.get("candidate"), "candidate"),
+            "confidence": round(_bounded_number(raw.get("confidence"), 0, 1), 4),
+        }
 
     @staticmethod
     def _normalize_decision(

@@ -6,10 +6,16 @@ on:
 
 jobs:
   unit-tests:
-    runs-on: ubuntu-latest
+    # Python 3.9 has no Ubuntu 26.04 build; keep its compatibility job on 22.04.
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.9", "3.12"]
+        include:
+          - python-version: "3.9"
+            os: ubuntu-22.04
+          - python-version: "3.12"
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

@@ -9,6 +9,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class WorkflowScheduleTests(unittest.TestCase):
+    def test_rolling_state_is_only_the_last_cache_fallback(self):
+        workflow = yaml.load((ROOT / ".github/workflows/pages.yml").read_text(), Loader=yaml.BaseLoader)
+        cache = next(step for step in workflow["jobs"]["build"]["steps"] if step.get("name") == "Restore same-day radar state")["with"]
+        keys = cache["restore-keys"].strip().splitlines()
+        self.assertEqual(keys[-1], "daily-radar-state-${{ runner.os }}-")
+        self.assertIn("outputs.value", keys[0])
+        self.assertIn("outputs.value", keys[1])
+        self.assertIn("outputs.digest_date", keys[2])
+        # Delivery and budget guards remain scoped to the requested day.
+        for name in ("Restore today's successful-delivery marker", "Restore today's exhausted-budget marker"):
+            guard = next(step for step in workflow["jobs"]["build"]["steps"] if step.get("name") == name)
+            self.assertNotIn("restore-keys", guard["with"])
+
     def test_daily_schedule_keeps_five_native_shanghai_fallbacks(self):
         path = ROOT / ".github" / "workflows" / "pages.yml"
         workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
@@ -81,8 +94,8 @@ class WorkflowScheduleTests(unittest.TestCase):
             "inputs.force && inputs.rerun_budget",
         ):
             self.assertIn(guard, budget_step["if"])
-        self.assertIn("DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT=1000000", budget_step["run"])
-        self.assertIn("DAILY_RADAR_LLM_DAILY_COST_LIMIT_USD=1.50", budget_step["run"])
+        self.assertIn("DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT=2000000", budget_step["run"])
+        self.assertIn("DAILY_RADAR_LLM_DAILY_COST_LIMIT_USD=2.00", budget_step["run"])
         self.assertIn('>> "$GITHUB_ENV"', budget_step["run"])
         names = [step["name"] for step in steps]
         self.assertLess(names.index("Run offline tests"), names.index(budget_step["name"]))

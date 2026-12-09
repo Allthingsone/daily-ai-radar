@@ -6,7 +6,7 @@ from pathlib import Path
 
 from daily_radar.db import Database
 from daily_radar.llm import DeepSeekScreener, LLMResponseError
-from tests.test_llm import FakeResponse, llm_settings, make_item, paper_decision
+from tests.test_llm import FakeResponse, llm_settings, make_item, news_decision, paper_decision
 
 
 def papers():
@@ -26,6 +26,9 @@ class ScreeningResumeTests(unittest.TestCase):
         self.calls = []
         self.prompts = []
         self.bad_responses = 0
+        self.bad_field = "evidence"
+        self.missing_triage = False
+        self.now = datetime(2026, 9, 26, tzinfo=timezone.utc)
 
     def opener(self, request, timeout):
         body = json.loads(request.data)
@@ -36,12 +39,24 @@ class ScreeningResumeTests(unittest.TestCase):
         values = []
         for item in candidates:
             if item["id"].startswith("t"):
+                if item["title"].endswith("Study 1") and self.missing_triage:
+                    self.missing_triage = False
+                    continue
                 values.append({"id": item["id"], "candidate": True, "confidence": 0.9})
             else:
                 decision = paper_decision(id=item["id"])
                 if item["title"].endswith("Study 1") and self.bad_responses:
                     self.bad_responses -= 1
-                    decision["evidence"] = ["a paraphrase that is absent from the paper"]
+                    if self.bad_field == "long-evidence":
+                        decision["evidence"] = [" ".join(["word"] * 21)]
+                    elif self.bad_field == "boolean":
+                        decision["is_vla"] = "true"
+                    elif self.bad_field == "score":
+                        decision["dimension_scores"]["method_novelty"] = 101
+                    elif self.bad_field == "missing-id":
+                        continue
+                    else:
+                        decision["evidence"] = ["a paraphrase that is absent from the paper"]
                 values.append(decision)
         return FakeResponse({
             "id": f"response-{len(self.calls)}", "model": "deepseek-v4-pro",
@@ -52,7 +67,7 @@ class ScreeningResumeTests(unittest.TestCase):
     def screener(self, **overrides):
         return DeepSeekScreener(
             llm_settings(**overrides), self.database, "Asia/Shanghai", opener=self.opener,
-            clock=lambda: datetime(2026, 9, 26, tzinfo=timezone.utc),
+            clock=lambda: self.now,
         )
 
     def test_bad_excerpt_retries_only_the_offending_paper(self):
@@ -65,6 +80,69 @@ class ScreeningResumeTests(unittest.TestCase):
         self.screener().screen(papers(), "paper")
         self.assertEqual(len(self.calls), 3)
         self.assertEqual(self.database.llm_usage_summary("2026-09-26")["total_tokens"], 600)
+
+    def test_field_errors_and_missing_rows_retry_only_the_offending_paper(self):
+        for field in ("long-evidence", "boolean", "score", "missing-id"):
+            with self.subTest(field=field):
+                self.bad_field = field
+                self.bad_responses = 1
+                self.calls.clear()
+                items = papers()
+                for item in items:
+                    item.canonical_url += "-" + field
+                result = self.screener(max_retries=1).screen(items, "paper")
+                self.assertEqual([len(call) for call in self.calls], [2, 1])
+                self.assertTrue(self.calls[-1][0]["title"].endswith("Study 1"))
+                self.assertTrue(all(item.metadata["llm_screening"]["selected"] for item in result))
+
+    def test_missing_triage_row_preserves_valid_rows_and_retries_only_missing_one(self):
+        self.missing_triage = True
+        result = self.screener(max_retries=1).screen_papers_two_stage(papers())
+        self.assertEqual([len(call) for call in self.calls], [2, 1, 2])
+        self.assertTrue(self.calls[1][0]["title"].endswith("Study 1"))
+        self.assertEqual(len(result), 2)
+
+    def test_persistent_schema_error_keeps_valid_sibling_checkpoint_and_usage(self):
+        self.bad_field = "long-evidence"
+        self.bad_responses = 3
+        with self.assertRaisesRegex(LLMResponseError, "20 words"):
+            self.screener(max_retries=1).screen(papers(), "paper")
+        self.assertEqual([len(call) for call in self.calls], [2, 1, 1])
+        self.assertEqual(self.database.stats()["total"], 0)
+        self.screener().screen(papers(), "paper")
+        self.assertEqual([len(call) for call in self.calls], [2, 1, 1, 1])
+        self.assertEqual(self.database.llm_usage_summary("2026-09-26")["total_tokens"], 800)
+
+    def test_cross_day_state_reuses_exact_decisions_without_moving_billed_usage(self):
+        calls = []
+        def opener(request, timeout):
+            calls.append(request)
+            return FakeResponse({
+                "choices": [{"finish_reason": "stop", "message": {"content": json.dumps({"items": [
+                    news_decision("model-release", id="n001-000", is_major_foundation_model=True),
+                ]})}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 100, "total_tokens": 200},
+            })
+        def screen(summary_suffix=""):
+            item = make_item("news")
+            item.summary += summary_suffix
+            return DeepSeekScreener(llm_settings(), self.database, "Asia/Shanghai", opener=opener, clock=lambda: self.now).screen([item], "news")
+        screen()
+        self.assertEqual(len(calls), 1)
+        self.now = datetime(2026, 9, 27, tzinfo=timezone.utc)
+        self.database = Database(self.database.path)
+        screen()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.database.llm_usage_summary("2026-09-27")["total_tokens"], 0)
+        self.assertEqual(self.database.llm_usage_summary("2026-09-26")["total_tokens"], 200)
+        screen(" New model details were announced.")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.database.llm_usage_summary("2026-09-27")["total_tokens"], 200)
+
+    def test_ambiguous_or_foreign_response_ids_are_not_treated_as_missing_rows(self):
+        for rows in ([{"id": "other"}], [{"id": "expected"}, {"id": "expected"}], [{}]):
+            with self.subTest(rows=rows), self.assertRaises(LLMResponseError):
+                self.screener()._response_entries(json.dumps({"items": rows}), ["expected"], allow_missing=True)
 
     def test_failed_run_resumes_triage_and_valid_final_decisions(self):
         self.bad_responses = 3
