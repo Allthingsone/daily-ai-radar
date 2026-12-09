@@ -31,6 +31,15 @@ on:
         options:
           - "2"
           - "3"
+          - "4"
+      recovery_profile:
+        description: One-time Dec 9 timeout recovery with original content dates and usage reservation
+        required: false
+        default: none
+        type: choice
+        options:
+          - none
+          - dec9-timeout
       target_date:
         description: Past Shanghai digest date YYYY-MM-DD; papers use D-2 and saved news D-1 (force + publish)
         required: false
@@ -234,11 +243,21 @@ jobs:
           case "$RERUN_BUDGET_CEILING" in
             2) rerun_tokens=2000000; rerun_cost=2.00 ;;
             3) rerun_tokens=3000000; rerun_cost=3.00 ;;
+            4) rerun_tokens=4000000; rerun_cost=4.00 ;;
             *) echo "Unsupported manual budget ceiling" >&2; exit 1 ;;
           esac
           echo "DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT=$rerun_tokens" >> "$GITHUB_ENV"
           echo "DAILY_RADAR_LLM_DAILY_COST_LIMIT_USD=$rerun_cost" >> "$GITHUB_ENV"
           echo "Manual rerun only: daily ceiling is $rerun_tokens Token / USD $rerun_cost; prior usage remains counted."
+
+      - name: Configure original December 9 recovery
+        if: steps.daily-guard.outputs.should_run == 'true' && inputs.recovery_profile == 'dec9-timeout'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_RUN: ${{ inputs.force }}
+          PHASE: ${{ steps.execution-phase.outputs.value }}
+          TARGET_DATE: ${{ inputs.target_date }}
+        run: python .github/scripts/recover-dec9-timeout.py configure
 
       - name: Pre-screen verified news
         id: collect-news
@@ -259,8 +278,11 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           DAILY_RADAR_USER_AGENT: "DailyAIRadar/${{ github.repository }} (contact: ${{ vars.ARXIV_CONTACT_EMAIL }})"
           TARGET_DATE: ${{ steps.usage-date.outputs.target_date }}
+          RECOVERY_PROFILE: ${{ inputs.recovery_profile }}
         run: |
-          if [ -n "$TARGET_DATE" ]; then
+          if [ "$RECOVERY_PROFILE" = "dec9-timeout" ]; then
+            python .github/scripts/recover-dec9-timeout.py collect
+          elif [ -n "$TARGET_DATE" ]; then
             daily-radar collect --kind publish --date "$TARGET_DATE"
           else
             daily-radar collect --kind publish

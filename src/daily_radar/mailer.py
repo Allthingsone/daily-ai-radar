@@ -147,8 +147,10 @@ def build_daily_message(
     recipient = _validated_address(
         settings.email.recipient or settings.email.username, "email recipient"
     )
-    selection_time = news_snapshot_reference(database, reference, settings.timezone, settings.llm.prompt_version,
-                                            news_lag_days=settings.news.calendar_lag_days) if target_date else reference
+    selection_time = news_snapshot_reference(
+        database, reference, settings.timezone, settings.llm.prompt_version,
+        news_lag_days=settings.news.calendar_lag_days,
+    )
     news, papers = _selected_items(database, settings, selection_time)
     news_window = build_period_window(
         "news", "auto", settings.timezone,

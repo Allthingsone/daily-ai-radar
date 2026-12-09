@@ -209,8 +209,10 @@ def build_static_site(
     assets_dir.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)
 
-    news_time = news_snapshot_reference(database, content_time, settings.timezone, settings.llm.prompt_version,
-                                        news_lag_days=settings.news.calendar_lag_days) if target_date else content_time
+    news_time = news_snapshot_reference(
+        database, content_time, settings.timezone, settings.llm.prompt_version,
+        news_lag_days=settings.news.calendar_lag_days,
+    )
     news_window = build_period_window(
         "news", "auto", settings.timezone, settings.news.lookback_hours, news_time,
         news_lag_days=settings.news.calendar_lag_days,

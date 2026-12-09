@@ -84,6 +84,9 @@ llm:
   paper_triage_batch_size: 80
   paper_triage_abstract_chars: 480
   paper_triage_max_output_tokens: 8192
+  # 完整摘要先核实研究对象与具体方法，仅明确无关的候选在非思考阶段淘汰。
+  paper_scope_gate_enabled: true
+  paper_scope_prompt_path: prompts/paper_scope.md
   max_retries: 1
   # 新闻与论文共享额度；避免输入量大时先撞 Token 上限，费用仍受 $1 约束。
   daily_token_limit: 1000000

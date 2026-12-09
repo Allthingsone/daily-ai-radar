@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add a non-thinking full-abstract scope check for pending paper candidates; retain both v7 research routes and uncertain cases while reusing completed strict decisions and prior full-abstract exclusions.
+- Compress rejected strict-screening output to an ID, false selection and bounded reason code; keep selected-item validation, evidence requirements and the existing v7 checkpoint identity.
+- Offer an explicitly approved 4M Token / USD 4 manual cumulative ceiling and a date-bounded Dec 9 timeout recovery profile that preserves the original news/paper snapshot and reserves the interrupted legacy call once; daily defaults remain 1M / USD 1.
+- Use the saved morning news window when resuming legacy rolling-news digests later the same day.
 - Raise the collection job's wall-clock limit to 180 minutes without increasing daily Token or dollar ceilings; add a forced read-only `inspect` phase and saved-state reports to distinguish unfinished screening from mail delivery.
 - Commit conservative usage reservations before sending model requests and settle the same row on a response; interrupted runners retain their outstanding reservation across cache restore instead of losing the in-flight call from the budget ledger.
 - Move daily collection to the 00:10–05:30 Shanghai window: yesterday's calendar news from 00:10 and D−2 paper announcements from 00:40, with native GitHub fallbacks and out-of-window guards for delayed or legacy dispatcher events.

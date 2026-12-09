@@ -126,6 +126,22 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(summary.started_at, self.now)
         self.assertEqual(summary.details["digest_date"], self.target)
 
+    def test_same_day_evening_recovery_retains_morning_rolling_news(self):
+        news, _ = self.seed_items()
+        snapshot = datetime(2026, 9, 24, 23, tzinfo=timezone.utc)
+        evening = datetime(2026, 9, 25, 12, tzinfo=timezone.utc)
+        news.published_at = snapshot - timedelta(hours=18)
+        self.database.upsert_item(news)
+        self.database.record_run(RunSummary("news", snapshot, snapshot, 1, 1, 1, 1, 0,
+            details={"prompt_version": self.settings.llm.prompt_version}))
+        settings = replace(self.settings, email=replace(self.settings.email, username="radar@example.com"))
+        _, result = build_daily_message(settings, self.database, now=evening)
+        self.assertEqual(result["news"], 1)
+        build_static_site(settings, self.root / "site", self.database, now=evening)
+        payload = json.loads((self.root / "site/data/latest.json").read_text())
+        self.assertEqual(len(payload["news"]), 1)
+        self.assertEqual(payload["windows"]["news"]["published_since"], (snapshot - timedelta(hours=48)).isoformat())
+
     def test_replay_reuses_news_and_success_on_a_later_execution_day(self):
         pipeline = RadarPipeline(self.settings, self.database)
         reference = digest_reference(self.target, "Asia/Shanghai", self.now)

@@ -232,6 +232,7 @@ class DeepSeekScreener:
             ("system", self.settings.system_prompt_path),
             ("news", self.settings.news_prompt_path),
             ("paper-triage", self.settings.paper_triage_prompt_path),
+            ("paper-scope", self.settings.paper_scope_prompt_path),
             ("paper", self.settings.paper_prompt_path),
         ):
             if not path.is_file():
@@ -251,6 +252,7 @@ class DeepSeekScreener:
         for kind, path in (
             ("news", self.settings.news_prompt_path),
             ("paper-triage", self.settings.paper_triage_prompt_path),
+            ("paper-scope", self.settings.paper_scope_prompt_path),
             ("paper", self.settings.paper_prompt_path),
         ):
             if not path.is_file():
@@ -271,6 +273,7 @@ class DeepSeekScreener:
             "system_path": str(self.settings.system_prompt_path),
             "news_path": str(self.settings.news_prompt_path),
             "paper_triage_path": str(self.settings.paper_triage_prompt_path),
+            "paper_scope_path": str(self.settings.paper_scope_prompt_path),
             "paper_path": str(self.settings.paper_prompt_path),
             "sha256": hashes,
         }
@@ -327,6 +330,8 @@ class DeepSeekScreener:
             for item in papers
             if bool(item.metadata.get("paper_triage", {}).get("candidate"))
         ]
+        if self.settings.paper_scope_gate_enabled:
+            return self._scope_and_screen_papers(papers, final_candidates)
         # A 480-character introduction often cannot rule out an unrelated paper.
         # Give the same high-recall triage policy the remaining abstract before
         # paying for full Thinking-max assessment. Completed strict decisions
@@ -365,6 +370,44 @@ class DeepSeekScreener:
             f"validated={cached} pending={len(final_candidates) - cached}", flush=True,
         )
         self.screen(final_candidates, "paper")
+        return papers
+
+    def _scope_and_screen_papers(self, papers, candidates):
+        pending = []
+        reused_exclusions = 0
+        for item in candidates:
+            key = self._checkpoint_key(item, "paper")
+            if self.database.screening_checkpoint(key) is not None or self.database.screening_draft(key) is not None:
+                continue
+            # Earlier full-abstract high-recall exclusions remain valid. An
+            # earlier positive is not a scope-check result and must be checked.
+            old_full = self.database.screening_checkpoint(self._checkpoint_key(
+                item, "paper-triage", abstract_chars=max(8000, self.settings.paper_triage_abstract_chars),
+            ))
+            if old_full is not None and old_full.get("candidate") is False:
+                self._apply_triage_decision(item, old_full)
+                item.metadata["paper_triage"]["input_scope"] = "expanded-abstract"
+                reused_exclusions += 1
+            else:
+                pending.append(item)
+        print(f"[paper-scope] pending={len(pending)} reused_exclusions={reused_exclusions}", flush=True)
+        size = min(self.settings.paper_triage_batch_size, 20)
+        for offset in range(0, len(pending), size):
+            batch = pending[offset:offset + size]
+            decisions = self._triage_paper_batch(
+                batch, f"scope{offset // size + 1:03d}", abstract_chars=8000, scope_gate=True,
+            )
+            for item, decision in zip(batch, decisions):
+                self._apply_triage_decision(item, decision)
+                item.metadata["paper_triage"].update(
+                    input_scope="scope-checked-abstract", route=decision["route"],
+                    scope_prompt_sha256=self._prompt_sha256("paper-scope"),
+                )
+        retained = [item for item in candidates if item.metadata["paper_triage"]["candidate"]]
+        cached = sum(self.database.screening_checkpoint(self._checkpoint_key(item, "paper")) is not None for item in retained)
+        print(f"[paper-scope] checked={len(pending)} excluded={len(candidates) - len(retained) - reused_exclusions}", flush=True)
+        print(f"[paper-screening] total={len(papers)} candidates={len(retained)} validated={cached} pending={len(retained) - cached}", flush=True)
+        self.screen(retained, "paper")
         return papers
 
     def usage_summary(self, at: Optional[datetime] = None) -> Dict[str, Any]:
@@ -410,7 +453,7 @@ class DeepSeekScreener:
             f"{kind[0]}{batch_label}-{index:03d}"
             for index in range(len(batch))
         ]
-        base_prompt = self._build_prompt(batch, identifiers, kind)
+        base_prompt = self._build_request_prompt(batch, identifiers, kind)
         prompt = base_prompt
         if validation_feedback:
             prompt += (
@@ -515,26 +558,28 @@ class DeepSeekScreener:
         self, batch: Sequence[RadarItem], batch_label: str,
         validation_feedback: str = "",
         *, abstract_chars: Optional[int] = None,
+        scope_gate: bool = False,
     ) -> List[Dict[str, Any]]:
-        keys = [self._checkpoint_key(item, "paper-triage", abstract_chars=abstract_chars) for item in batch]
+        prompt_kind = "paper-scope" if scope_gate else "paper-triage"
+        keys = [self._checkpoint_key(item, prompt_kind, abstract_chars=abstract_chars) for item in batch]
         saved = [self.database.screening_checkpoint(key) for key in keys]
         missing = [index for index, decision in enumerate(saved) if decision is None]
         if len(missing) < len(batch):
             print(f"[paper-triage] batch={batch_label} reused={len(batch) - len(missing)} pending={len(missing)}", flush=True)
             if missing:
-                fresh = self._triage_paper_batch([batch[index] for index in missing], batch_label + "r", abstract_chars=abstract_chars)
+                fresh = self._triage_paper_batch([batch[index] for index in missing], batch_label + "r", abstract_chars=abstract_chars, scope_gate=scope_gate)
                 for index, decision in zip(missing, fresh):
                     saved[index] = decision
             return saved
         identifiers = [
             f"t{batch_label}-{index:03d}" for index in range(len(batch))
         ]
-        base_prompt = self._build_paper_triage_prompt(batch, identifiers, abstract_chars=abstract_chars)
+        base_prompt = self._build_paper_triage_prompt(batch, identifiers, abstract_chars=abstract_chars, scope_gate=scope_gate)
         prompt = base_prompt
         if validation_feedback:
             prompt += (
                 "\n\n重试修正要求：该候选未通过校验：" + validation_feedback
-                + "。请使用本次候选 ID，逐项返回 id、candidate、confidence。"
+                + "。请使用本次候选 ID，按本阶段 schema 返回所有必需字段。"
             )
         last_error: Optional[Exception] = None
         for attempt in range(self.settings.max_retries + 1):
@@ -547,9 +592,9 @@ class DeepSeekScreener:
                     prompt,
                     purpose,
                     len(batch),
-                    "paper-triage",
+                    prompt_kind,
                     thinking_enabled=False,
-                    output_cap=self.settings.paper_triage_max_output_tokens,
+                    output_cap=min(self.settings.paper_triage_max_output_tokens, 4096) if scope_gate else self.settings.paper_triage_max_output_tokens,
                 )
                 entries = self._response_entries(content, identifiers, allow_missing=True)
                 decisions = [None] * len(batch)
@@ -558,7 +603,8 @@ class DeepSeekScreener:
                     try:
                         if identifier not in entries:
                             raise LLMResponseError(f"DeepSeek omitted paper triage id: {identifier}")
-                        decision = self._normalize_triage_decision(entries[identifier])
+                        decision = (self._normalize_scope_decision(entries[identifier], batch[index]) if scope_gate
+                                    else self._normalize_triage_decision(entries[identifier]))
                     except LLMResponseError as exc:
                         if len(batch) == 1:
                             raise
@@ -572,6 +618,7 @@ class DeepSeekScreener:
                         decisions[index] = self._triage_paper_batch(
                             [batch[index]], f"{batch_label}e{index}", feedback,
                             abstract_chars=abstract_chars,
+                            scope_gate=scope_gate,
                         )[0]
                     except LLMResponseError as exc:
                         raise LLMItemRecoveryError(str(exc)) from exc
@@ -589,9 +636,9 @@ class DeepSeekScreener:
                     ) from exc
                 midpoint = len(batch) // 2
                 return self._triage_paper_batch(
-                    batch[:midpoint], f"{batch_label}a", abstract_chars=abstract_chars,
+                    batch[:midpoint], f"{batch_label}a", abstract_chars=abstract_chars, scope_gate=scope_gate,
                 ) + self._triage_paper_batch(
-                    batch[midpoint:], f"{batch_label}b", abstract_chars=abstract_chars,
+                    batch[midpoint:], f"{batch_label}b", abstract_chars=abstract_chars, scope_gate=scope_gate,
                 )
             except LLMRequestError as exc:
                 last_error = exc
@@ -710,18 +757,44 @@ class DeepSeekScreener:
         # Canonical input with a fixed ID excludes batch order and transient
         # fetch/verification times, but includes every field the model sees.
         prompt = (
-            self._build_paper_triage_prompt([item], ["checkpoint"], abstract_chars=abstract_chars)
-            if kind == "paper-triage"
+            self._build_paper_triage_prompt([item], ["checkpoint"], abstract_chars=abstract_chars, scope_gate=kind == "paper-scope")
+            if kind in {"paper-triage", "paper-scope"}
             else self._build_prompt([item], ["checkpoint"], kind)
         )
         payload = {
             "schema": "validated-decision-v1", "kind": kind,
             "url": item.canonical_url, "model": self.settings.model,
-            "thinking": kind != "paper-triage", "reasoning_effort": self.settings.reasoning_effort,
+            "thinking": kind not in {"paper-triage", "paper-scope"}, "reasoning_effort": self.settings.reasoning_effort,
             "prompt_version": self.settings.prompt_version,
             "prompt_sha256": self._prompt_sha256(kind), "prompt": prompt,
         }
         return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+    def _build_request_prompt(self, batch, identifiers, kind):
+        prompt = self._build_prompt(batch, identifiers, kind)
+        if kind != "paper":
+            return prompt
+        # Preserve the semantic v7 checkpoint identity: the selected-item
+        # rules and schema are unchanged; only rejected output is compressed.
+        prompt = prompt.replace("每项必须输出：", "仅 selected=true 的入选项必须输出：", 1)
+        prompt = prompt.replace("`dimension_scores` 必须包含", "入选项的 `dimension_scores` 必须包含", 1)
+        # The full example now illustrates a selected direct-route item.
+        for before, after in (("\"selected\":false", "\"selected\":true"),
+                              ("\"is_vla\":false", "\"is_vla\":true"),
+                              ("\"is_generalization_research\":false", "\"is_generalization_research\":true"),
+                              ("\"is_substantive_contribution\":false", "\"is_substantive_contribution\":true"),
+                              ("\"category\":\"other\"", "\"category\":\"vla-generalization-robustness\"")):
+            prompt = prompt.replace(before, after, 1)
+        instruction = (
+            "\n输出格式补充（compact-rejection-v1）：先判断是否满足任一入口。"
+            "selected=false 的项仅返回 id、selected、reason_code 三个字段；"
+            "不要生成摘要、迁移建议、布尔标签、分项评分或原文引文。"
+            "reason_code 只能是 out_of_scope、no_generalization_or_robustness、"
+            "no_transfer_mechanism、insubstantial。判定不入选后停止为该项展开解释。"
+            "入选项仍返回全部字段、具体贡献和有效证据，不能省略校验要求。"
+            "下方完整结构只演示入选项的字段；不入选项使用上述三字段格式。\n"
+        )
+        return prompt.replace("\nJSON 结构示例：", instruction + "\nJSON 结构示例：", 1)
 
     def _build_prompt(
         self, batch: Sequence[RadarItem], identifiers: Sequence[str], kind: str
@@ -816,6 +889,7 @@ class DeepSeekScreener:
         batch: Sequence[RadarItem],
         identifiers: Sequence[str],
         *, abstract_chars: Optional[int] = None,
+        scope_gate: bool = False,
     ) -> str:
         limit = self.settings.paper_triage_abstract_chars if abstract_chars is None else abstract_chars
         candidates = [
@@ -843,7 +917,9 @@ class DeepSeekScreener:
                 }
             ]
         }
-        template = self._prompt_text("paper-triage")
+        if scope_gate:
+            schema_example["items"][0]["route"] = "uncertain"
+        template = self._prompt_text("paper-scope" if scope_gate else "paper-triage")
         if "{{schema_json}}" not in template or "{{candidates_json}}" not in template:
             raise LLMConfigurationError(
                 "paper-triage prompt must contain {{schema_json}} and "
@@ -861,6 +937,7 @@ class DeepSeekScreener:
         paths = {
             "news": self.settings.news_prompt_path,
             "paper-triage": self.settings.paper_triage_prompt_path,
+            "paper-scope": self.settings.paper_scope_prompt_path,
             "paper": self.settings.paper_prompt_path,
         }
         try:
@@ -1174,6 +1251,23 @@ class DeepSeekScreener:
         }
 
     @staticmethod
+    def _normalize_scope_decision(raw: Dict[str, Any], item: RadarItem) -> Dict[str, Any]:
+        if set(raw) != {"id", "candidate", "route", "confidence"}:
+            raise LLMResponseError("scope items require exactly id, candidate, route, confidence")
+        candidate = _required_bool(raw.get("candidate"), "candidate")
+        confidence = _bounded_number(raw.get("confidence"), 0, 1)
+        route = raw.get("route")
+        if not isinstance(route, str) or route not in {"direct", "method", "exclude", "uncertain"}:
+            raise LLMResponseError("unsupported paper scope route")
+        if candidate != (route != "exclude"):
+            raise LLMResponseError("paper scope candidate and route contradict each other")
+        # Never turn a low-confidence exclusion or missing/truncated abstract
+        # into a hard negative. The strict pass can resolve these cases.
+        if not candidate and (confidence < 0.9 or not item.summary.strip() or len(item.summary) > 8000):
+            candidate, route = True, "uncertain"
+        return {"candidate": candidate, "confidence": round(confidence, 4), "route": route}
+
+    @staticmethod
     def _normalize_decision(
         raw: Dict[str, Any],
         kind: str,
@@ -1183,6 +1277,16 @@ class DeepSeekScreener:
         validate_evidence: bool = True,
     ) -> Dict[str, Any]:
         selected = _required_bool(raw.get("selected"), "selected")
+        if kind == "paper" and not selected and "reason_code" in raw:
+            allowed = {"out_of_scope", "no_generalization_or_robustness", "no_transfer_mechanism", "insubstantial"}
+            if set(raw) != {"id", "selected", "reason_code"} or not isinstance(raw["reason_code"], str) or raw["reason_code"] not in allowed:
+                raise LLMResponseError("compact paper rejection requires only id, selected=false and a known reason_code")
+            return {
+                "selected": False, "score": 0.0, "confidence": 0.0, "category": "other",
+                "summary_zh": "", "why_important": "", "transfer_note": "", "evidence": [], "tags": [],
+                "dimensions": dict.fromkeys(PAPER_DIMENSION_LABELS, 0), "flags": dict.fromkeys(PAPER_FLAGS, False),
+                "rejection_code": raw["reason_code"], "output_format": "compact-rejection-v1",
+            }
         score = _bounded_number(raw.get("importance_score"), 0, 100)
         confidence = _bounded_number(raw.get("confidence"), 0, 1)
         category = _clean_string(raw.get("category"), 80)
@@ -1348,6 +1452,8 @@ class DeepSeekScreener:
             "evidence": decision["evidence"],
             "assessed_at": assessed_at.astimezone(timezone.utc).isoformat(),
         }
+        if decision.get("rejection_code"):
+            item.metadata["llm_screening"].update(rejection_code=decision["rejection_code"], output_format=decision["output_format"])
         reasons: List[str] = []
         if decision["selected"]:
             reasons.append(

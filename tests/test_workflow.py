@@ -121,7 +121,7 @@ class WorkflowScheduleTests(unittest.TestCase):
         ceiling = workflow["on"]["workflow_dispatch"]["inputs"]["rerun_budget_ceiling"]
         self.assertEqual(ceiling["type"], "choice")
         self.assertEqual(ceiling["default"], "2")
-        self.assertEqual(ceiling["options"], ["2", "3"])
+        self.assertEqual(ceiling["options"], ["2", "3", "4"])
         steps = workflow["jobs"]["build"]["steps"]
         budget_step = next(
             step for step in steps
@@ -136,7 +136,7 @@ class WorkflowScheduleTests(unittest.TestCase):
         self.assertEqual(budget_step["env"]["RERUN_BUDGET_CEILING"], "${{ inputs.rerun_budget_ceiling || '2' }}")
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "github-env"
-            for requested in ("2", "3", "4", "3; echo unsafe", ""):
+            for requested in ("2", "3", "4", "5", "3; echo unsafe", ""):
                 with self.subTest(requested=requested):
                     output.write_text("")
                     result = subprocess.run(
@@ -144,7 +144,7 @@ class WorkflowScheduleTests(unittest.TestCase):
                         env={**os.environ, "RERUN_BUDGET_CEILING": requested, "GITHUB_ENV": str(output)},
                         text=True, capture_output=True, check=False,
                     )
-                    if requested in ("2", "3"):
+                    if requested in ("2", "3", "4"):
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertEqual(output.read_text(),
                             f"DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT={requested}000000\n"
@@ -162,6 +162,13 @@ class WorkflowScheduleTests(unittest.TestCase):
         self.assertLess(
             names.index(budget_step["name"]), names.index("Collect papers and finalize digest")
         )
+        profile = workflow["on"]["workflow_dispatch"]["inputs"]["recovery_profile"]
+        self.assertEqual(profile["default"], "none")
+        self.assertEqual(profile["options"], ["none", "dec9-timeout"])
+        recovery_step = next(step for step in steps if step["name"] == "Configure original December 9 recovery")
+        self.assertIn("inputs.recovery_profile == 'dec9-timeout'", recovery_step["if"])
+        self.assertLess(names.index(budget_step["name"]), names.index(recovery_step["name"]))
+        self.assertLess(names.index(recovery_step["name"]), names.index("Collect papers and finalize digest"))
         defaults = yaml.safe_load((ROOT / "config" / "settings.yaml").read_text(encoding="utf-8"))
         self.assertEqual(defaults["llm"]["daily_token_limit"], 1000000)
         self.assertEqual(defaults["llm"]["daily_cost_limit_usd"], 1.0)

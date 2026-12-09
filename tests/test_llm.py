@@ -62,6 +62,9 @@ def llm_settings(**overrides):
     values = {
         "api_key": "secret-for-test",
         "max_retries": 0,
+        # Existing fixture suites exercise the legacy two-stage path; the
+        # enabled production scope gate is covered by test_scope_gate.py.
+        "paper_scope_gate_enabled": False,
         "system_prompt_path": ROOT / "prompts" / "system.md",
         "news_prompt_path": ROOT / "prompts" / "news_screening.md",
         "paper_prompt_path": ROOT / "prompts" / "paper_screening.md",

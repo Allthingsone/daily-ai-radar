@@ -1,10 +1,11 @@
 # 修改筛选 Prompt
 
-四个文件分别控制共同事实边界、新闻筛选、论文高召回初筛和严格复筛：
+五个文件分别控制共同事实边界、新闻筛选、论文高召回初筛、完整摘要范围核验和严格复筛：
 
 - `system.md`
 - `news_screening.md`
 - `paper_triage.md`
+- `paper_scope.md`
 - `paper_screening.md`
 
 修改流程：
@@ -26,4 +27,6 @@ python -m unittest discover -s tests -v
 
 论文有两个入口，共同要求实质贡献：直接相关为 `(VLA OR WAM) AND (泛化研究 OR 鲁棒性研究)`；方法参考为 `机器人学习/序列控制 AND 具体可借鉴贡献 AND (失败学习 OR 控制表征 OR 信用分配 OR 数据效率/主动收集 OR 定向数据集/评测)`。方法参考无需已有 VLA/WAM 或泛化实验，但必须提供具体的 `transfer_note`，说明借鉴哪个机制，并区分已报告结果与尚待验证的迁移。表征、少数据、失败经验不要求同时具备；通用 embedding 发布和普通机械臂 benchmark 不作为独立入口。方法参考通过分类标签与“可借鉴”说明显示在页面、邮件及导出中。
 
-调整范围时必须同时修改 `paper_triage.md` 与 `paper_screening.md`，避免初筛先淘汰新方向；增加布尔字段、分类或维度时，也必须同步 `paper_policy.py` 的共享定义、`llm.py` 的分类门槛与测试。新闻 Prompt 不受此次论文方向调整影响。版本字段目前由新闻与论文共用，因此同日切换版本后会重新核验新闻，不能直接沿用旧版本成功状态；费用仍计入原有当天额度。
+调整范围时必须同步检查 `paper_triage.md`、`paper_scope.md` 与 `paper_screening.md`，避免前置阶段先淘汰新方向；增加布尔字段、分类或维度时，也必须同步 `paper_policy.py` 的共享定义、`llm.py` 的分类门槛与测试。新闻 Prompt 不受此次论文方向调整影响。版本字段目前由新闻与论文共用，因此同日切换版本后会重新核验新闻，不能直接沿用旧版本成功状态；费用仍计入原有当天额度。
+
+当前节费优化不改变 v7 的两个入选入口。完整摘要范围核验使用独立 Prompt 和缓存，只输出 `id/candidate/route/confidence`；明确排除要求完整摘要和至少 0.9 置信度，其他候选继续严格复筛。`llm.py` 在严格请求中附加 `compact-rejection-v1` 输出约定：未入选项仅返回 `id/selected/reason_code`，入选项仍返回原有完整结构并通过严格校验。v7 规范 Prompt 和已有检查点保留，避免为已完成判断重复付费。

@@ -116,6 +116,8 @@ class LLMSettings:
     system_prompt_path: Path = PROJECT_ROOT / "prompts" / "system.md"
     news_prompt_path: Path = PROJECT_ROOT / "prompts" / "news_screening.md"
     paper_triage_prompt_path: Path = PROJECT_ROOT / "prompts" / "paper_triage.md"
+    paper_scope_prompt_path: Path = PROJECT_ROOT / "prompts" / "paper_scope.md"
+    paper_scope_gate_enabled: bool = True
     paper_prompt_path: Path = PROJECT_ROOT / "prompts" / "paper_screening.md"
 
 
@@ -264,6 +266,10 @@ def load_settings(path: str = "") -> Settings:
                     )
                 )
             ),
+            paper_scope_prompt_path=_resolve_project_path(
+                str(llm_raw.get("paper_scope_prompt_path", "prompts/paper_scope.md"))
+            ),
+            paper_scope_gate_enabled=bool(llm_raw.get("paper_scope_gate_enabled", True)),
             paper_prompt_path=_resolve_project_path(
                 str(llm_raw.get("paper_prompt_path", "prompts/paper_screening.md"))
             ),
