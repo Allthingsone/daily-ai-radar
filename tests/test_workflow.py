@@ -25,7 +25,7 @@ class WorkflowScheduleTests(unittest.TestCase):
             guard = next(step for step in workflow["jobs"]["build"]["steps"] if step.get("name") == name)
             self.assertNotIn("restore-keys", guard["with"])
 
-    def test_daily_schedule_keeps_five_native_shanghai_fallbacks(self):
+    def test_daily_schedule_has_overnight_news_and_five_publish_fallbacks(self):
         path = ROOT / ".github" / "workflows" / "pages.yml"
         workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
@@ -34,11 +34,12 @@ class WorkflowScheduleTests(unittest.TestCase):
         self.assertEqual(
             [entry["cron"] for entry in schedules],
             [
-                "10 8 * * *",
-                "30 8 * * *",
-                "50 8 * * *",
-                "10 9 * * *",
-                "30 9 * * *",
+                "10 0 * * *",
+                "50 0 * * *",
+                "10 1 * * *",
+                "30 1 * * *",
+                "50 1 * * *",
+                "10 2 * * *",
             ],
         )
         self.assertTrue(
@@ -53,6 +54,16 @@ class WorkflowScheduleTests(unittest.TestCase):
         self.assertEqual(workflow["concurrency"]["cancel-in-progress"], "false")
 
         jobs = workflow["jobs"]
+        phase = next(step for step in jobs["build"]["steps"] if step.get("id") == "execution-phase")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "phase"
+            for requested, cron, expected in (("", "10 0 * * *", "news"), ("", "50 0 * * *", "publish"),
+                                               ("publish", "10 0 * * *", "publish"), ("news", "", "news")):
+                output.write_text("")
+                subprocess.run(["bash", "-e", "-c", phase["run"]], check=True,
+                    env={**os.environ, "REQUESTED_PHASE": requested, "SCHEDULE_EXPRESSION": cron,
+                         "GITHUB_OUTPUT": str(output)}, capture_output=True)
+                self.assertEqual(output.read_text(), f"value={expected}\n")
         self.assertIn("mark-success", jobs)
         self.assertIn("daily-radar-success-", path.read_text(encoding="utf-8"))
         self.assertIn("aliyun-fc/test/*.test.js", path.read_text(encoding="utf-8"))

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Move daily collection to the 00:10–05:30 Shanghai window: yesterday's calendar news from 00:10 and D−2 paper announcements from 00:40, with native GitHub fallbacks and out-of-window guards for delayed or legacy dispatcher events.
+- Use the same closed calendar dates across collection, mail, pages and default exports; record news date/version so rolling-window success cannot suppress the new collection, while preserving topic rules, daily budgets and actual-date usage accounting.
 - Allow an explicitly selected 3M Token / USD 3 cumulative ceiling for a forced manual recovery; keep the manual preset at 2M / USD 2 and scheduled defaults at 1M / USD 1.
 - Recheck truncated, still-pending paper candidates with the same high-recall policy and expanded abstracts before Thinking-max screening; reuse existing decisions and cache expanded-input results independently.
 - Repair evidence with a small extraction-only request selecting bounded source-span IDs, preserving the original Thinking-max decision; keep unfinished repairs in a separate private draft table and continue charging all calls to the same daily budget.

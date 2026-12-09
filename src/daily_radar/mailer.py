@@ -3,7 +3,7 @@ from __future__ import annotations
 import html
 import smtplib
 import ssl
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, parseaddr
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -35,14 +35,18 @@ def _selected_items(
         "paper", "today", settings.timezone, settings.papers.lookback_hours, now,
         paper_lag_days=settings.papers.announcement_lag_days,
     )
-    published_before = digest_end(now, settings.timezone)
+    news_window = build_period_window(
+        "news", "auto", settings.timezone,
+        24 if settings.news.calendar_lag_days is None else settings.news.lookback_hours, now,
+        news_lag_days=settings.news.calendar_lag_days,
+    )
     news = database.list_items(
         kind="news",
         important_only=False,
         verified_only=True,
         eligible_only=True,
-        published_since=now - timedelta(hours=24),
-        published_before=published_before,
+        published_since=news_window.published_since,
+        published_before=news_window.published_before or digest_end(now, settings.timezone),
         limit=500,
         prompt_version=settings.llm.prompt_version,
     )
@@ -143,8 +147,15 @@ def build_daily_message(
     recipient = _validated_address(
         settings.email.recipient or settings.email.username, "email recipient"
     )
-    selection_time = news_snapshot_reference(database, reference, settings.timezone, settings.llm.prompt_version) if target_date else reference
+    selection_time = news_snapshot_reference(database, reference, settings.timezone, settings.llm.prompt_version,
+                                            news_lag_days=settings.news.calendar_lag_days) if target_date else reference
     news, papers = _selected_items(database, settings, selection_time)
+    news_window = build_period_window(
+        "news", "auto", settings.timezone,
+        24 if settings.news.calendar_lag_days is None else settings.news.lookback_hours, selection_time,
+        news_lag_days=settings.news.calendar_lag_days,
+    )
+    news_title = f"AI 新发布与技术成果（{news_window.label}）"
     paper_batch = paper_batch_info(database, reference, settings)
     paper_title = f"{PAPER_HEADING}（公告日期：{paper_batch['date']}）"
     usage = database.llm_usage_summary(usage_date)
@@ -158,7 +169,7 @@ def build_daily_message(
         f"内容日期：{local:%Y-%m-%d}；发送/用量日期：{usage_date}。",
         "",
     ]
-    text_lines.extend(_text_section("AI 新发布与技术成果", news))
+    text_lines.extend(_text_section(news_title, news))
     text_lines.extend(_text_section(paper_title, papers, paper_batch["message"]))
     text_lines.append(
         f"{usage_date} DeepSeek 用量：{usage['total_tokens']} / {settings.llm.daily_token_limit} Token，"
@@ -178,7 +189,7 @@ def build_daily_message(
         'color:#101828"><header style="padding:24px;background:#0b1220;color:white;border-radius:12px">'
         f'<small>DAILY AI RADAR</small><h1 style="margin:8px 0">{local:%Y-%m-%d} AI 情报</h1>'
         '<p style="margin:0;color:#cbd5e1">来源硬校验 · V4-Pro 两阶段论文筛选 · 最终 Thinking max</p></header>'
-        + _html_section("AI 新发布与技术成果", news)
+        + _html_section(news_title, news)
         + _html_section(paper_title, papers, paper_batch["message"])
         + '<aside style="padding:14px;background:#f2f4f7;border-radius:8px;color:#475467">'
         f'{usage_date} DeepSeek 用量：<b>{usage["total_tokens"]}</b> / {settings.llm.daily_token_limit} Token；'
@@ -201,6 +212,7 @@ def build_daily_message(
         "news": len(news),
         "papers": len(papers),
         "digest_date": local.date().isoformat(),
+        "news_date": news_window.local_date,
         "paper_date": paper_batch["date"],
         "paper_batch": paper_batch,
         "usage_date": usage_date,

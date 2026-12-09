@@ -11,7 +11,7 @@
   </div>
   <div class="hero-copy">
     <p class="eyebrow">INTELLIGENCE, NOT NOISE</p>
-    <h1>每天真正面世的 AI 新模型与新成果，<br><em>以及前一日公告的领域论文。</em></h1>
+    <h1>回看昨天的 AI 新模型与新成果，<br><em>以及前天公告的领域论文。</em></h1>
     <p class="hero-description">
       新闻中，模型只收重大基座大模型/多模态模型，数据集与 Benchmark 只收自动驾驶，科研成果须同时重要且有可验证热度；另收录高价值社区讨论。论文关注 VLA/WAM 的泛化与鲁棒性，并收录可直接借鉴的失败学习、控制表征、信用分配、数据收集与定向评测方法。
       每个结果都保留原始链接、身份验证方式、分项得分和入选证据。
@@ -52,7 +52,7 @@
         <a class="{{ 'active' if view == 'all' else '' }}" href="/?kind={{ kind }}&view=all&period={{ period }}">全部</a>
       </div>
       <div class="view-toggle period-toggle" aria-label="发布时间范围">
-        <a class="{{ 'active' if period == 'today' else '' }}" href="/?kind={{ kind }}&view={{ view }}&period=today">{{ '本期' if kind == 'paper' else '今日' }}</a>
+        <a class="{{ 'active' if period == 'today' else '' }}" href="/?kind={{ kind }}&view={{ view }}&period=today">本期</a>
         <a class="{{ 'active' if period == 'recent' else '' }}" href="/?kind={{ kind }}&view={{ view }}&period=recent">{{ recent_period_label }}</a>
         <a class="{{ 'active' if period == 'all' else '' }}" href="/?kind={{ kind }}&view={{ view }}&period=all">历史</a>
       </div>

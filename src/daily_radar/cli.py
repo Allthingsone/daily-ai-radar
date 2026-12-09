@@ -46,7 +46,7 @@ def _parser() -> argparse.ArgumentParser:
     collect.add_argument(
         "--kind", choices=("news", "paper", "all", "publish"), default="all"
     )
-    collect.add_argument("--date", default="", help="补跑的日报日期 YYYY-MM-DD；论文取前一日公告，费用按实际调用日计入")
+    collect.add_argument("--date", default="", help="补跑的日报日期 YYYY-MM-DD；论文取配置的公告日期（默认前天），费用按实际调用日计入")
 
     seed = subparsers.add_parser("seed-demo", help="写入隔离的离线演示数据库")
     seed.add_argument(
@@ -60,15 +60,15 @@ def _parser() -> argparse.ArgumentParser:
     export = subparsers.add_parser("export", help="导出 JSON、Markdown 和 RSS")
     export.add_argument(
         "--news-period",
-        choices=("today", "recent", "all"),
-        default="recent",
-        help="新闻导出范围，默认按配置的滚动窗口",
+        choices=("auto", "today", "recent", "all"),
+        default="auto",
+        help="新闻导出范围，默认按配置的日历日期（昨天）",
     )
     export.add_argument(
         "--paper-period",
         choices=("today", "recent", "all"),
         default="today",
-        help="论文导出范围，默认仅北京时间当天",
+        help="论文导出范围，默认仅配置的公告日期（前天）",
     )
     build_site = subparsers.add_parser(
         "build-site", help="生成可直接发布到 GitHub Pages 的只读静态站点"
@@ -223,6 +223,7 @@ def main(argv: Iterable[str] = None) -> int:
             args.news_period,
             settings.timezone,
             settings.news.lookback_hours,
+            news_lag_days=settings.news.calendar_lag_days,
         )
         paper_window = build_period_window(
             "paper",
@@ -239,7 +240,7 @@ def main(argv: Iterable[str] = None) -> int:
                 "paper": paper_window.published_since,
             },
             prompt_version=settings.llm.prompt_version,
-            published_before_by_kind={"paper": paper_window.published_before},
+            published_before_by_kind={"news": news_window.published_before, "paper": paper_window.published_before},
             paper_collection_version=PAPER_COLLECTION_VERSION if paper_window.period == "today" else "",
         )
         print(

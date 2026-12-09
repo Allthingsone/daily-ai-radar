@@ -26,6 +26,9 @@ class PreviousDayDeliveryTests(unittest.TestCase):
         self.db = Database(self.root / "radar.db")
         self.db.initialize()
         settings = load_settings()
+        # Keep explicit coverage of the previous delivery policy for replays.
+        settings = replace(settings, papers=replace(settings.papers, announcement_lag_days=1),
+                           news=replace(settings.news, calendar_lag_days=None))
         self.settings = replace(settings, database_path=self.db.path,
                                 email=replace(settings.email, username="radar@example.com"))
         self.now = datetime(2026, 11, 17, 23, tzinfo=timezone.utc)  # Nov 18, 07:00 Shanghai

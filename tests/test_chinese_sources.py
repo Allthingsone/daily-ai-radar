@@ -91,7 +91,7 @@ class DomesticNewsPipelineTests(unittest.TestCase):
         unavailable_source = replace(source, id="aiera", name="新智元")
         now = datetime.now(timezone.utc)
         recent = parse_wordpress_post(wordpress_post(), source)
-        recent.published_at = now - timedelta(hours=1)
+        recent.published_at = now - timedelta(days=1)
         old = copy.deepcopy(recent)
         old.title, old.canonical_url = "旧闻", "https://qbitai.com/old"
         old.published_at = now - timedelta(hours=49)

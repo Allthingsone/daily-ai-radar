@@ -209,9 +209,11 @@ def build_static_site(
     assets_dir.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)
 
-    news_time = news_snapshot_reference(database, content_time, settings.timezone, settings.llm.prompt_version) if target_date else content_time
+    news_time = news_snapshot_reference(database, content_time, settings.timezone, settings.llm.prompt_version,
+                                        news_lag_days=settings.news.calendar_lag_days) if target_date else content_time
     news_window = build_period_window(
-        "news", "recent", settings.timezone, settings.news.lookback_hours, news_time
+        "news", "auto", settings.timezone, settings.news.lookback_hours, news_time,
+        news_lag_days=settings.news.calendar_lag_days,
     )
     paper_today_window = build_period_window(
         "paper", "today", settings.timezone, settings.papers.lookback_hours, content_time,
@@ -228,7 +230,7 @@ def build_static_site(
         limit=500,
         verified_only=True,
         published_since=news_window.published_since,
-        published_before=published_before,
+        published_before=news_window.published_before or published_before,
         eligible_only=True,
         prompt_version=settings.llm.prompt_version,
     )
@@ -352,6 +354,7 @@ def build_static_site(
         "version": __version__,
         "generated_at": current.isoformat(),
         "digest_date": content_time.astimezone(ZoneInfo(settings.timezone)).date().isoformat(),
+        "news_date": news_window.local_date,
         "paper_date": paper_today_window.local_date,
         "paper_batch": paper_batch,
         "timezone": settings.timezone,

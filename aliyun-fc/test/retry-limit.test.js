@@ -23,6 +23,23 @@ const history = (runs) => async (url, options = {}) => {
   return { ok: true, status: 200, json: async () => ({ workflow_runs: runs }) };
 };
 
+test("late native and legacy Alibaba triggers skip without network; manual force remains available", async () => {
+  const noNetwork = async () => { throw new Error("Unexpected network request"); };
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    for (const phase of ["news", "publish"]) {
+      const result = await evaluateGuard({ ...GUARD_ENV, EVENT_NAME: event, PHASE: phase }, noNetwork,
+        new Date("2026-12-09T00:00:00Z")); // 08:00 Shanghai, old delivery time
+      assert.deepEqual(result, { shouldRun: false, reason: "outside-window" });
+    }
+  }
+  const forced = await evaluateGuard({ ...GUARD_ENV, EVENT_NAME: "workflow_dispatch", FORCE_RUN: "true" }, noNetwork,
+    new Date("2026-12-09T08:00:00Z"));
+  assert.equal(forced.shouldRun, true);
+  const early = await evaluateGuard({ ...GUARD_ENV, EVENT_NAME: "schedule", PHASE: "news" }, noNetwork,
+    new Date("2026-12-08T16:10:00Z"));
+  assert.equal(early.shouldRun, true);
+});
+
 test("news, replays, previous policies and previous days do not consume today's paper attempts", () => {
   const runs = [failure(1), failure(2, { run_attempt: 2 }),
     failure(3, { display_title: "Daily radar · previous-day papers · news" }),

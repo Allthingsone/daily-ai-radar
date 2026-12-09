@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import yaml
 
@@ -40,14 +40,21 @@ class SourceConfig:
 @dataclass(frozen=True)
 class NewsSettings:
     lookback_hours: int = 48
+    calendar_lag_days: Optional[int] = 1
     max_important: int = 15
     cluster_similarity: float = 0.72
+
+    def __post_init__(self) -> None:
+        if self.calendar_lag_days is not None and (
+            type(self.calendar_lag_days) is not int or not 0 <= self.calendar_lag_days <= 2
+        ):
+            raise ValueError("news.calendar_lag_days must be null, 0, 1 or 2")
 
 
 @dataclass(frozen=True)
 class PaperSettings:
     lookback_hours: int = 96
-    announcement_lag_days: int = 1
+    announcement_lag_days: int = 2
     # arXiv's max_results is a page size, not a safe total-result limit.  The
     # collector keeps paging until every result in the announcement query is read.
     page_size: int = 200

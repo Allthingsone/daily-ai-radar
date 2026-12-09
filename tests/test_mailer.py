@@ -49,7 +49,7 @@ class MailerTests(unittest.TestCase):
                 item.metadata["demo"] = False
                 item.metadata["paper_collection_version"] = PAPER_COLLECTION_VERSION
                 item.metadata["provenance"] = {"status": "verified-primary"}
-                item.published_at = now - timedelta(days=1) if item.kind == "paper" else now
+                item.published_at = now - timedelta(days=2 if item.kind == "paper" else 1)
                 item.is_important = True
                 database.upsert_item(item)
 

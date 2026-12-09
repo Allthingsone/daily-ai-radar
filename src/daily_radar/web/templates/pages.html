@@ -144,7 +144,7 @@
         <div class="hero-grid">
           <div class="hero-copy">
             <p class="eyebrow">INTELLIGENCE, NOT NOISE</p>
-            <h1>追踪重大 AI 发布与社区热议，<em>以及前一日公告的领域论文。</em></h1>
+            <h1>回看昨天的重大 AI 发布与社区热议，<em>以及前天公告的领域论文。</em></h1>
             <p class="hero-description">
               新闻中，模型只收重大基座大模型/多模态模型，数据集与 Benchmark 只收自动驾驶，科研成果须同时重要且有可验证热度；另收录高价值社区讨论。论文关注 VLA/WAM 的泛化与鲁棒性，并收录可直接借鉴的失败学习、控制表征、信用分配、数据收集与定向评测方法。
             </p>
@@ -158,7 +158,7 @@
         </div>
 
         <div class="stats-grid">
-          <div><span>本期条目</span><strong>{{ stats.total }}</strong><small>{{ news_window.label }}新闻 + 本期论文</small></div>
+          <div><span>本期条目</span><strong>{{ stats.total }}</strong><small>{{ news_window.label }} + 本期论文</small></div>
           <div><span>AI 重大发布与热议</span><strong>{{ stats.news }}</strong><small>{{ news_window.label }}</small></div>
           <div><span>本期领域论文</span><strong>{{ stats.papers_today }}</strong><small>{{ paper_today_window.label }}</small></div>
           <div class="accent"><span>当前健康来源</span><strong>{{ healthy_sources }}/{{ source_checks|length }}</strong><small>{% if stale_sources %}{{ stale_sources }} 个状态超过 36 小时{% else %}最近一次来源检查{% endif %}</small></div>

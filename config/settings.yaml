@@ -8,13 +8,16 @@ news:
   # 新闻不限方向，但模型只收重大基座模型，数据集/Benchmark 只收自动驾驶，
   # 科研成果必须同时重要且有可验证社区热度；另收录高价值社区热议。
   lookback_hours: 48
+  # 凌晨日报 D 只收 D-1 的北京时间 00:00（含）至 D 的 00:00（不含）。
+  # lookback_hours 仅保留给显式“近几日”历史浏览。
+  calendar_lag_days: 1
   max_important: 15
   cluster_similarity: 0.72
 
 papers:
-  # Digest day D uses the previous Shanghai announcement day; news is unchanged.
-  announcement_lag_days: 1
-  # 按前一日官方公告名单完整分页，再按 ID 获取初版摘要。
+  # 凌晨日报 D 使用 D-2 的北京时间公告批次。
+  announcement_lag_days: 2
+  # 按前天官方公告名单完整分页，再按 ID 获取初版摘要。
   # page_size 只控制单次元数据请求大小，不限制批次论文总数。
   lookback_hours: 96
   page_size: 200

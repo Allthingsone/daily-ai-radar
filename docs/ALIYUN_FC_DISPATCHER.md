@@ -14,11 +14,11 @@ GitHub Actions 的 `schedule` 可能延迟，因此本项目使用阿里云函�
 | --- | --- | --- | --- |
 | `daily-radar-watchdog` | 每 10 分钟 | `{"phase":"auto"}` | 由代码按北京时间自动选择新闻、发布或立即跳过 |
 
-北京时间 07:00–10:30 之外立即返回 `outside-window`，不访问网络。07:00–07:59 选择 `news`，08:00 起选择 `publish`，不受美东夏令时影响。论文使用前一日的北京时间公告，周六仍处理周五论文；停刊日及空筛选结果由采集器明确记录，新闻流程保持原样。
+北京时间 00:10–05:30 之外立即返回 `outside-window`，不访问网络。00:10–00:39 选择 `news`，00:40 起选择 `publish`，不受美东夏令时影响。日报日期 D 的新闻只取 D−1 的北京时间全天，论文取 D−2 的北京时间公告；例如 12 月 10 日凌晨处理 12 月 9 日新闻和 12 月 8 日公告论文。停刊日及空筛选结果由采集器明确记录，新闻筛选方向保持原样。
 
 每次有效检查读取 Pages 日期、同阶段成功记录和运行中的工作流；当天发布失败达到 3 次后返回 `attempt-limit`。GitHub 原生定时工作流也执行同一限制，因此 FC 和原生备份不会相互绕过。成功或达到上限后不重复调用 DeepSeek、不重复发信。
 
-GitHub 自带的 08:10、08:30、08:50、09:10、09:30 五个定时仍保留作独立兜底。
+GitHub 自带定时在 00:10 兜底新闻预筛，在 00:50、01:10、01:30、01:50、02:10 兜底发布。非强制运行若延迟到凌晨窗口外会直接跳过，包括旧版本 FC 发出的早上请求；其他时间手动补跑须勾选 `force`。间隔触发器会在对应阶段窗口内的下一次唤醒时检查，不保证恰好在整点分钟发出请求。
 
 ## 需要准备
 
@@ -43,7 +43,7 @@ npm run package
 1. 登录[函数计算控制台](https://fcnext.console.aliyun.com/)，切换到原来部署的地域，打开 `daily-ai-radar-dispatcher`。
 2. 进入 **代码 → 上传代码 → 上传 ZIP 包**，选择本机 `aliyun-fc/daily-ai-radar-fc.zip`，点击 **保存并部署**；若上传后仍显示待部署，再点击 **部署代码**。
 3. 继续使用原有环境变量、`index.handler` 处理程序及每 10 分钟的 `daily-radar-watchdog` 触发器，触发消息为 `{"phase":"auto"}`。本次无需更换 GitHub Token。
-4. 部署完成后，代码中应包含 `PUBLISH_START_MINUTE = 8 * 60` 和 `MAX_PUBLISH_ATTEMPTS = 3`。可用以下事件测试读取状态；`dry_run` 不会触发采集或发送邮件。
+4. 部署完成后，代码中应包含 `AUTO_WINDOW_START_MINUTE = 10`、`PUBLISH_START_MINUTE = 40` 和 `AUTO_WINDOW_END_MINUTE = 5 * 60 + 30`。可用以下事件测试读取状态；`dry_run` 不会触发采集或发送邮件。
 
 ```json
 {
@@ -51,7 +51,7 @@ npm run package
 }
 ```
 
-返回 `dry-run-would-dispatch`、`already-published`、`phase-complete`、`workflow-active` 或 `attempt-limit` 均表示状态检查已执行；08:00 前返回 `before-publish-window` 正常。代码上传及部署入口参见[官方事件函数文档](https://help.aliyun.com/zh/functioncompute/creating-an-event-function)。
+返回 `dry-run-would-dispatch`、`already-published`、`phase-complete`、`workflow-active` 或 `attempt-limit` 均表示状态检查已执行；00:40 前返回 `before-publish-window` 正常。显式 `publish` 的安全测试只读状态；日常触发器继续使用 `auto`，才能在凌晨窗口外立即结束。代码上传及部署入口参见[官方事件函数文档](https://help.aliyun.com/zh/functioncompute/creating-an-event-function)。
 
 ## 在控制台创建事件函数
 
@@ -95,7 +95,7 @@ HTTP_TIMEOUT_MS=15000
 
 ```json
 {
-  "triggerTime": "2026-09-03T23:15:00Z",
+  "triggerTime": "2026-12-09T16:15:00Z",
   "triggerName": "manual-safe-test",
   "payload": "{\"phase\":\"news\",\"dry_run\":true}"
 }
@@ -107,7 +107,7 @@ HTTP_TIMEOUT_MS=15000
 - `already-published`：Pages 已是该北京时间日期；
 - `phase-complete`：GitHub 中该阶段当天已经成功；
 - `attempt-limit`：当天发布已失败 3 次，停止自动尝试；排查后可在 GitHub 手动勾选 `force`；
-- `before-publish-window`：尚未到北京时间 08:00 的发布窗口；
+- `before-publish-window`：尚未到北京时间 00:40 的发布窗口；
 - `workflow-active`：工作流正在运行。
 
 如果出现 `HTTP 401/403`，先检查 Token 是否仍有效、是否只授权了正确仓库，以及 `Actions: Read and write` 是否保存成功。如果连接超时，确认公网访问已开启，并考虑切换到中国香港地域。
@@ -126,7 +126,7 @@ HTTP_TIMEOUT_MS=15000
 
 如果控制台要求直接输入表达式，填写 `@every 10m`。创建后确认状态为“启用”。旧的 `daily-radar-news`、`daily-radar-publish-8`、`daily-radar-publish-9` 可以先禁用；新触发器验证成功后再删除。
 
-在非投递窗口看到 `outside-window` 是正常结果。正式端到端测试时，可以给手动测试事件设置一个 07:00–10:30 内的 `triggerTime` 并保留 `dry_run=true`；预期返回 `dry-run-would-dispatch`、`already-published`、`phase-complete` 或 `workflow-active`，不会产生 DeepSeek 用量或邮件。
+在非投递窗口看到 `outside-window` 是正常结果。测试时可以给手动事件设置一个北京时间 00:10–05:30 内的 `triggerTime` 并保留 `dry_run=true`；上例 UTC 时间对应北京时间 12 月 10 日 00:15。预期返回 `dry-run-would-dispatch`、`already-published`、`phase-complete` 或 `workflow-active`，不会产生 DeepSeek 用量或邮件。
 
 日志只会记录 `dispatch`、`already-published`、`phase-complete`、`workflow-active`、`before-publish-window`、`attempt-limit`、`outside-window` 或 `dry-run-would-dispatch` 以及请求 ID，不会打印 Token。
 

@@ -10,8 +10,16 @@ from daily_radar.db import Database
 from daily_radar.eligibility import LLM_SCREENING_RULE_VERSION
 from daily_radar.models import CollectionResult, RadarItem, RunSummary
 from daily_radar.pipeline import RadarPipeline
-from daily_radar.time_windows import PAPER_COLLECTION_VERSION, paper_reference
+from daily_radar.time_windows import NEWS_COLLECTION_VERSION, PAPER_COLLECTION_VERSION, paper_reference
 from zoneinfo import ZoneInfo
+
+
+def news_details(settings, now):
+    return {
+        "prompt_version": settings.llm.prompt_version,
+        "news_collection_version": NEWS_COLLECTION_VERSION,
+        "news_date": paper_reference(now, settings.timezone, settings.news.calendar_lag_days).astimezone(ZoneInfo(settings.timezone)).date().isoformat(),
+    }
 
 
 def paper(identifier, title):
@@ -110,7 +118,7 @@ class FakeTwoStageScreener:
 
 class PipelinePaperTests(unittest.TestCase):
     def test_verified_listing_fallback_reaches_the_same_two_stage_screening(self):
-        fixed = datetime(2026, 9, 15, 2, 0, tzinfo=timezone.utc)
+        fixed = datetime(2026, 9, 16, 2, 0, tzinfo=timezone.utc)
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "radar.db")
             settings = replace(load_settings(), database_path=database.path)
@@ -172,7 +180,7 @@ class PipelinePaperTests(unittest.TestCase):
             now = datetime.now(timezone.utc)
             database.record_run(
                 RunSummary("news", now, now, 25, 4, 4, 5, 0,
-                           details={"prompt_version": settings.llm.prompt_version})
+                           details=news_details(settings, now))
             )
             paper_summary = RunSummary("paper", now, now, 100, 2, 2, 1, 0)
 
@@ -195,12 +203,12 @@ class PipelinePaperTests(unittest.TestCase):
             now = datetime.now(timezone.utc)
             database.record_run(
                 RunSummary("news", now, now, 25, 4, 4, 5, 0,
-                           details={"prompt_version": settings.llm.prompt_version})
+                           details=news_details(settings, now))
             )
             database.record_run(
                 RunSummary("paper", now, now, 100, 2, 2, 1, 0,
                            details={"prompt_version": settings.llm.prompt_version,
-                                    "paper_date": paper_reference(now, settings.timezone).astimezone(ZoneInfo(settings.timezone)).date().isoformat(),
+                                    "paper_date": paper_reference(now, settings.timezone, settings.papers.announcement_lag_days).astimezone(ZoneInfo(settings.timezone)).date().isoformat(),
                                     "paper_collection_version": PAPER_COLLECTION_VERSION})
             )
 
@@ -227,7 +235,7 @@ class PipelinePaperTests(unittest.TestCase):
             ))
             database.record_run(RunSummary(
                 "news", now, now, 25, 4, 4, 5, 0,
-                details={"prompt_version": settings.llm.prompt_version},
+                details=news_details(settings, now),
             ))
             summary = RunSummary("paper", now, now, 100, 5, 5, 1, 0)
             with patch.object(
@@ -251,7 +259,7 @@ class PipelinePaperTests(unittest.TestCase):
                 self._assert_closure_publish_reuses_news(fixed)
 
     def _assert_closure_publish_reuses_news(self, fixed):
-        fixed += timedelta(days=1)  # Deliver the confirmed closure on the following day.
+        fixed += timedelta(days=2)  # Overnight D delivers the confirmed D-2 closure.
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "radar.db")
             settings = replace(load_settings(), database_path=database.path)
@@ -259,7 +267,7 @@ class PipelinePaperTests(unittest.TestCase):
             pipeline.screener = Mock()
             database.record_run(
                 RunSummary("news", fixed, fixed, 25, 4, 4, 5, 0,
-                           details={"prompt_version": settings.llm.prompt_version})
+                           details=news_details(settings, fixed))
             )
 
             with patch("daily_radar.pipeline.datetime") as clock, patch(

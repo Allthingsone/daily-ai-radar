@@ -55,38 +55,40 @@ test("Shanghai date conversion is independent of the UTC calendar day", () => {
   assert.equal(shanghaiDate(new Date("2026-09-02T23:15:00Z")), "2026-09-03");
 });
 
-test("previous-day papers publish at 08:00 regardless of US daylight saving", () => {
-  const summerBefore = new Date("2026-09-02T23:59:00Z");
-  const summerReady = new Date("2026-09-03T00:05:00Z");
-  const winterBefore = new Date("2026-12-03T00:50:00Z");
-  const winterReady = new Date("2026-12-03T01:05:00Z");
+test("D-2 papers publish at 00:40 regardless of US daylight saving", () => {
+  const summerBefore = new Date("2026-09-02T16:39:00Z");
+  const summerReady = new Date("2026-09-02T16:40:00Z");
+  const winterBefore = new Date("2026-12-02T16:39:00Z");
+  const winterReady = new Date("2026-12-02T16:40:00Z");
 
   assert.equal(mayStartPublish(summerBefore), false);
   assert.equal(mayStartPublish(summerReady), true);
-  assert.equal(mayStartPublish(winterBefore), true);
+  assert.equal(mayStartPublish(winterBefore), false);
   assert.equal(mayStartPublish(winterReady), true);
 });
 
-test("automatic phase keeps the 07:00 news phase and starts publish at 08:00", () => {
-  assert.equal(resolveAutomaticPhase(new Date("2026-09-02T22:59:00Z")), null);
-  assert.equal(resolveAutomaticPhase(new Date("2026-09-02T23:05:00Z")), "news");
-  assert.equal(resolveAutomaticPhase(new Date("2026-09-02T23:59:00Z")), "news");
-  assert.equal(resolveAutomaticPhase(new Date("2026-09-03T00:00:00Z")), "publish");
-  assert.equal(resolveAutomaticPhase(new Date("2026-12-03T00:50:00Z")), "publish");
-  assert.equal(resolveAutomaticPhase(new Date("2026-12-03T01:00:00Z")), "publish");
-  assert.equal(resolveAutomaticPhase(new Date("2026-09-03T02:31:00Z")), null);
+test("overnight automatic window includes both boundaries and excludes daytime", () => {
+  assert.equal(resolveAutomaticPhase(new Date("2026-09-02T16:09:00Z")), null);
+  assert.equal(resolveAutomaticPhase(new Date("2026-09-02T16:10:00Z")), "news");
+  assert.equal(resolveAutomaticPhase(new Date("2026-09-02T16:39:00Z")), "news");
+  assert.equal(resolveAutomaticPhase(new Date("2026-09-02T16:40:00Z")), "publish");
+  assert.equal(resolveAutomaticPhase(new Date("2026-12-02T16:40:00Z")), "publish");
+  assert.equal(resolveAutomaticPhase(new Date("2026-09-02T21:30:00Z")), "publish");
+  assert.equal(resolveAutomaticPhase(new Date("2026-09-02T21:31:00Z")), null);
+  assert.equal(resolveAutomaticPhase(new Date("2026-09-03T00:00:00Z")), null);
+  assert.equal(resolveAutomaticPhase(new Date("2026-09-03T08:00:00Z")), null);
 });
 
-test("Saturday still has Friday papers and follows the same delivery window", () => {
-  assert.equal(mayStartPublish(new Date("2026-09-04T23:05:00Z")), false);
-  assert.equal(mayStartPublish(new Date("2026-09-05T00:05:00Z")), true);
+test("weekends follow the same overnight window; collectors resolve closure dates", () => {
+  assert.equal(mayStartPublish(new Date("2026-09-04T16:39:00Z")), false);
+  assert.equal(mayStartPublish(new Date("2026-09-04T16:40:00Z")), true);
 });
 
 test("watchdog makes no network call before the publish window", async () => {
   let called = false;
   const result = await handleTimer(
     {
-      triggerTime: "2026-12-02T23:50:00Z",
+      triggerTime: "2026-12-02T16:39:00Z",
       payload: '{"phase":"publish"}',
     },
     ENV,
@@ -117,7 +119,7 @@ test("automatic interval calls outside the delivery window make no network reque
   assert.equal(called, false);
 });
 
-test("automatic interval resolves to news before the summer release", async () => {
+test("automatic interval resolves to yesterday's news at 00:10 Shanghai", async () => {
   const calls = [];
   const fakeFetch = async (url, options = {}) => {
     calls.push({ url: String(url), options });
@@ -136,7 +138,7 @@ test("automatic interval resolves to news before the summer release", async () =
 
   const result = await handleTimer(
     {
-      triggerTime: "2026-09-02T23:05:00Z",
+      triggerTime: "2026-09-02T16:10:00Z",
       payload: '{"phase":"auto"}',
     },
     ENV,

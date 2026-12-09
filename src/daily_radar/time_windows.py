@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 
 PAPER_COLLECTION_VERSION = "dated-announcement-v1"
+NEWS_COLLECTION_VERSION = "calendar-news-v1"
 
 
 def paper_reference(reference: datetime, timezone_name: str, lag_days: int = 1) -> datetime:
@@ -40,8 +41,12 @@ def digest_end(reference: datetime, timezone_name: str) -> datetime:
     return (local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).astimezone(timezone.utc)
 
 
-def news_snapshot_reference(database, reference: datetime, timezone_name: str, prompt_version: str) -> datetime:
-    """Retain the original news lookback when replaying a saved digest."""
+def news_snapshot_reference(database, reference: datetime, timezone_name: str, prompt_version: str,
+                            *, news_lag_days: Optional[int] = None) -> datetime:
+    """Keep a replay's calendar date, or the saved clock for legacy rolling news."""
+    if news_lag_days is not None:
+        # A calendar window belongs to the digest date, not the rerun clock.
+        return reference
     local = reference.astimezone(ZoneInfo(timezone_name))
     start = local.replace(hour=0, minute=0, second=0, microsecond=0)
     return database.successful_run_started_at(
@@ -81,11 +86,12 @@ def build_period_window(
     lookback_hours: int,
     now: Optional[datetime] = None,
     paper_lag_days: int = 0,
+    news_lag_days: Optional[int] = None,
 ) -> PeriodWindow:
     """Resolve a UI/export period into an explicit UTC publication cutoff.
 
-    Paper views use their own announcement day. News views default to their
-    rolling lookback because international feeds publish across time zones.
+    Paper and configured news views use explicit local calendar days. An
+    explicit recent view remains available for browsing earlier records.
     """
 
     if kind not in {"news", "paper"}:
@@ -93,20 +99,22 @@ def build_period_window(
     if requested not in {"auto", "today", "recent", "all"}:
         raise ValueError(f"Unsupported period: {requested}")
 
-    resolved = ("today" if kind == "paper" else "recent") if requested == "auto" else requested
+    resolved = ("today" if kind == "paper" or news_lag_days is not None else "recent") if requested == "auto" else requested
     local_timezone = ZoneInfo(timezone_name)
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
     if kind == "paper":
         current = paper_reference(current, timezone_name, paper_lag_days)
+    elif resolved == "today" and news_lag_days is not None:
+        current = paper_reference(current, timezone_name, news_lag_days)
     current_local = current.astimezone(local_timezone)
 
     if resolved == "today":
         local_start = current_local.replace(hour=0, minute=0, second=0, microsecond=0)
         return PeriodWindow(
             period=resolved,
-            label=(f"公告 {current_local:%Y-%m-%d}" if kind == "paper" else f"今日（{current_local:%m-%d}）"),
+            label=(f"公告 {current_local:%Y-%m-%d}" if kind == "paper" else f"新闻 {current_local:%Y-%m-%d}"),
             published_since=local_start.astimezone(timezone.utc),
             local_date=current_local.date().isoformat(),
             published_before=digest_end(current, timezone_name),

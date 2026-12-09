@@ -17,7 +17,7 @@
 - 社区热度由结构化互动量和配置门槛确定，DeepSeek 只能解释这些信号，不能从标题语气或自身记忆猜测热度。
 - arXiv 查询不预先要求 VLA/WAM 或泛化/鲁棒性关键词；目标公告批次的所有已验证论文先由 V4-Pro 做高召回语义初筛，入围项再以完整摘要执行 Thinking `max` 严格复筛。
 - 论文采用“VLA/WAM 泛化与鲁棒性 + 方法参考”两个入口；方法参考需有具体可借鉴机制或评测工具，不要求已经用于 VLA/WAM。通用 embedding 发布和普通机械臂 benchmark 不作为独立入口，新闻筛选范围不变。
-- 分别保存 arXiv 首次提交时间、公告时间和版本号；每天处理北京时间前一日的公告批次，按官方名单核验 ID 后读取初版摘要。
+- 分别保存 arXiv 首次提交时间、公告时间和版本号；每天凌晨处理北京时间前天的公告批次，按官方名单核验 ID 后读取初版摘要。
 - 固定使用 `deepseek-v4-pro`；新闻与论文严格复筛开启 Thinking `max`，论文高召回初筛关闭 Thinking，不自动降级到 Flash 或硬编码评分。
 - 新闻、论文初筛、论文复筛和系统 Prompt 独立存放在 `prompts/`，每条判断记录 Prompt 版本与 SHA-256。
 - 每次 API 调用记录输入、输出、推理、缓存 Token 与估算费用，并按新闻、论文初筛、论文复筛展示阶段用量；每日 100 万 Token / 1 美元双限额。
@@ -27,14 +27,14 @@
 - SQLite 历史库、收藏/已读/不相关反馈。
 - FastAPI Dashboard，以及 JSON、Markdown、RSS 导出。
 - 可直接发布的 GitHub Pages 静态站点，支持内容类型、精选范围、论文日期和全文搜索切换。
-- 阿里云函数计算 FC 每 10 分钟唤醒一次轻量看门狗；代码只在北京时间 07:00–10:30 执行状态检查，07:00 起预筛新闻，08:00 起筛选前一日公告的论文并生成 Pages 和邮件；目标是在北京时间 10:00 前完成。
+- 阿里云函数计算 FC 每 10 分钟唤醒一次轻量看门狗；代码只在北京时间 00:10–05:30 执行状态检查，00:10 起预筛昨天的新闻，00:40 起筛选前天公告的论文并生成 Pages 和邮件。
 - 发布阶段复用当天相同 Prompt 版本的已完成新闻状态；若邮件或 Pages 失败，后续重试也复用相同版本的新闻/论文结果，避免重复消耗 Token。修改筛选版本后不复用旧规则的成功记录。
-- GitHub Actions 自带的 08:10、08:30、08:50、09:10、09:30 定时继续作为独立兜底；首次完整成功后，其余触发按当日成功标记直接退出。
+- GitHub Actions 在 00:10 兜底预筛新闻，00:50、01:10、01:30、01:50、02:10 兜底发布；首次完整成功后其余触发直接退出。非强制运行若延迟到凌晨窗口外也直接跳过，手动 `force` 补跑可继续执行。
 - 逐条 URL 可达性检查、发布域名白名单和 arXiv ID 一致性校验。
 - 逐来源健康记录：Feed 原始 URL、最终 URL、HTTP 状态、条目数、耗时和错误。
 - 真实数据库与演示数据库物理隔离；正式导出只包含已验证结果。
 - 采集运行记录额外保存“当日查询、来源验证、初筛候选、初筛淘汰、严格复筛、最终入选”数量，出现 0 条时可以定位具体阶段。
-- 论文页默认显示北京时间前一日公告的本期论文，并明确标注公告日期；另提供“近 4 日”和“历史”视图。新闻日期和采集窗口保持原样。
+- 论文页默认显示北京时间前天公告的本期论文；新闻使用昨天 00:00（含）至今天 00:00（不含）的日历窗口。邮件、网页和默认导出统一标注新闻日期与论文公告日期，另提供显式历史视图。
 - 离线演示数据和单元测试。
 
 ## 5 分钟启动
@@ -98,7 +98,7 @@ flowchart LR
     B --> C[URL 去重与新闻事件聚类]
     C --> V[链接可达性 + 来源域名验证]
     V --> D[新闻 V4-Pro / Thinking max]
-    V --> T[前一日公告论文 V4-Pro / 非思考高召回初筛]
+    V --> T[前天公告论文 V4-Pro / 非思考高召回初筛]
     T --> F[候选完整摘要 / Thinking max 复筛]
     D --> E[严格新闻路线 + 社区热议判断]
     E --> H[精选结果]
@@ -173,13 +173,13 @@ python -m unittest discover -s tests -v
 
 小型任务模型和例行模型更新、非自动驾驶数据集/Benchmark、没有合格热度信号的科研成果，以及观点评论、教程、旧闻、传闻、融资并购、司法监管和 Sponsored/付费软文不进入新闻 Feed。最终语义判断来自 DeepSeek；`has_verifiable_heat_signal` 会由程序再次与采集器指标核对，模型无法伪造。社区原帖只能作为 `community-trending` 入选，不能直接充当模型、产品或科研成果正式发布的一手证明。
 
-新闻来源覆盖国内外：保留海外官方公告、媒体与 Hacker News、掘金，新增头部 AI 公众号同名媒体**量子位、新智元**的官网公开文章。所有国内候选沿用上面的方向和入选门槛，不因公众号知名而自动入选，不用账号粉丝量代替文章热度。媒体读原始发布时间，继续使用 48 小时窗口。国内来源无需额外的新闻数据服务订阅或密钥；知乎按用户选择不接入。来源规模依据和访问限制见 [`docs/COMMUNITY_SOURCES.md`](docs/COMMUNITY_SOURCES.md)。
+新闻来源覆盖国内外：保留海外官方公告、媒体与 Hacker News、掘金，新增头部 AI 公众号同名媒体**量子位、新智元**的官网公开文章。所有国内候选沿用上面的方向和入选门槛，不因公众号知名而自动入选，不用账号粉丝量代替文章热度。媒体读原始发布时间，并统一限定到北京时间昨天全天。国内来源无需额外的新闻数据服务订阅或密钥；知乎按用户选择不接入。来源规模依据和访问限制见 [`docs/COMMUNITY_SOURCES.md`](docs/COMMUNITY_SOURCES.md)。
 
 同一事件合并时，页面优先展示等级更高的一手来源，并只在“同一事件”区域保留通过验证的其他报道链接。
 
 ### 论文
 
-每天的日报日期记为 D，论文公告日期为 D−1（`papers.announcement_lag_days: 1`）。例如 11 月 18 日早上处理北京时间 11 月 17 日公告，即美东 11 月 16 日晚发布的批次。新闻的采集、筛选和时间窗口不变。程序根据 [arXiv 官方公告计划](https://info.arxiv.org/help/availability.html)区分停刊日，并在官方 `/recent` 列表中逐页定位目标日期；不会用作者提交时间推测实际公告归属。arXiv 分类范围保持不变，语义筛选使用下述新主线，不添加关键词预筛。
+每天的日报日期记为 D，新闻日期为 D−1（`news.calendar_lag_days: 1`），论文公告日期为 D−2（`papers.announcement_lag_days: 2`）。例如 12 月 10 日凌晨处理 12 月 9 日新闻和北京时间 12 月 8 日公告的论文。凌晨重试与历史补跑都保持同一日历窗口，不把“最近 24 小时”当作“昨天”。程序根据 [arXiv 官方公告计划](https://info.arxiv.org/help/availability.html)区分停刊日，并在官方 `/recent` 列表中逐页定位目标日期；不会用作者提交时间推测实际公告归属。新闻筛选方向与 arXiv 分类范围不变，不添加关键词预筛。
 
 官方近期列表必须完整覆盖目标日期。每个分类的日期、页数、条目数量和 ID 都需一致；交叉收录还需在主分类的同日新增名单中确认，排除旧论文新交叉收录和修订。随后按确定的 ID 分批请求 API 的 `id_list`，指定 `v1` 获取初版完整摘要；每批最多 50 篇，论文元数据请求至少保留 60 秒超时，避免大批量历史查询超时。保留原始提交时间，不将它当成公告时间。[API 文档](https://info.arxiv.org/help/api/user-manual.html)。
 
@@ -228,11 +228,11 @@ python -m unittest discover -s tests -v
 
 每篇论文还必须满足：arXiv API 或已核验日期的官方新投稿列表返回的 ID 与 `arxiv.org/abs/{id}` 官方摘要页一致。页面直接显示 arXiv ID、摘要页、PDF 和可用的 DOI/代码链接。
 
-网页和邮件使用“本期论文”，并显示明确的公告日期。缓存分别记录 `digest_date`、`paper_date` 和采集版本，避免复用旧日期规则的成功状态或旧名单记录；JSON 保留兼容键 `papers_today`，同时提供 `paper_date`、`paper_batch` 和包含上下界的时间窗口。费用始终按实际调用日计入，新闻 Prompt 和预算不变。历史补跑的 `--date` 仍指日报日期，论文使用其前一日公告；若目标批次已超出官方近期列表且没有保存的成功状态，任务明确失败，不伪造历史或发布空结果。
+网页和邮件使用“本期论文”，并显示明确的公告日期。缓存分别记录 `digest_date`、`news_date`、`paper_date` 和采集版本；旧滚动新闻窗口的成功记录不能充当新的昨日新闻快照。JSON 保留兼容键 `papers_today`，同时提供新闻/论文日期及包含上下界的窗口。费用始终按实际调用日计入，新闻 Prompt 和日常预算不变。历史补跑的 `--date` 仍指日报日期，并要求已保存的新闻快照与配置的日期策略一致；若论文已超出官方近期列表且没有保存的成功状态，任务明确失败，不伪造历史或发布空结果。
 
-arXiv 官方确认的停发日期通过 `papers.deferred_announcement_dates` 配置，日期使用美东时间。已加入 [2026 年 9 月 7 日停发公告](https://arxiv-org.atlassian.net/servicedesk/customer/portal/1/group/1/create/1)：北京时间 9 月 8 日正常发布新闻，论文记录为 `announcement_status=not_scheduled`；9 月 9 日的论文查询从美东 9 月 4 日 14:00 开始，覆盖节日期间积压的投稿。后续停发日期应依据官方公告维护；正常公告日 API 为空且备用列表无法完整核验时，仍报错并等待重试。
+arXiv 官方确认的停发日期通过 `papers.deferred_announcement_dates` 配置，日期使用美东时间。已加入 [2026 年 9 月 7 日停发公告](https://arxiv-org.atlassian.net/servicedesk/customer/portal/1/group/1/create/1)：对应北京时间 9 月 8 日无公告，论文记录为 `announcement_status=not_scheduled`；9 月 9 日恢复公告的查询从美东 9 月 4 日 14:00 开始，覆盖节日期间积压的投稿。这些是公告日期；当前 D−2 策略在对应的两天后生成日报。后续停发日期应依据官方公告维护；正常公告日 API 为空且备用列表无法完整核验时，仍报错并等待重试。
 
-同样已加入 [美东 2026 年 10 月 12 日停发通知](https://arxiv-org.atlassian.net/servicedesk/customer/portals)：北京时间 10 月 13 日复用已完成的新闻筛选，论文阶段正常记录为停发，不再因空结果阻止发信与发布；10 月 14 日 08:00 恢复公告时，查询覆盖美东 10 月 9 日 14:00 至 10 月 13 日 14:00 的完整积压区间。停发日仍须邮件和 Pages 均成功后才写入成功标记，后续备用触发才能安全跳过。
+同样已加入 [美东 2026 年 10 月 12 日停发通知](https://arxiv-org.atlassian.net/servicedesk/customer/portals)：对应北京时间 10 月 13 日无公告；10 月 14 日恢复公告时，查询覆盖美东 10 月 9 日 14:00 至 10 月 13 日 14:00 的完整积压区间。目标公告日停发时，日报仍可发布新闻；邮件和 Pages 均成功后才写入成功标记，后续备用触发才能安全跳过。
 
 已补充[美东 2026 年 11 月 11 日停发公告](https://blog.arxiv.org/2026/11/06/announcement-change-veterans-day/)：北京时间 11 月 12 日无新公告，11 月 13 日 09:00 恢复批次覆盖美东 11 月 10 日 14:00 至 11 月 12 日 14:00 的两天投稿，避免漏掉节日期间积压论文。也已依据[官方日历](https://info.arxiv.org/help/availability.html#2026-holidays)登记 11 月 26 日停发；北京时间 11 月 30 日的恢复批次覆盖美东 11 月 25 日至 27 日的投稿区间。恢复日若官方数据仍未更新，日期与完整性检查仍会阻止发布旧数据。
 
@@ -273,7 +273,7 @@ DeepSeek 响应中断（包括 `IncompleteRead`）会进入有限重试；已完
 
 收件地址默认等于发件账号，不需要再设置第二个邮箱。自动日报把邮件发送视为完整成功的一部分：两个邮件 Secret 缺失或 SMTP 发送失败时不会写入当日成功标记，后续备用时间会继续重试，并保留上一版成功的 Pages。
 
-完整的 Pages/邮件设置见 [`docs/GITHUB_PAGES.md`](docs/GITHUB_PAGES.md)，10 点前交付所需的阿里云设置见 [`docs/ALIYUN_FC_DISPATCHER.md`](docs/ALIYUN_FC_DISPATCHER.md)。
+完整的 Pages/邮件设置见 [`docs/GITHUB_PAGES.md`](docs/GITHUB_PAGES.md)，凌晨调度的阿里云设置见 [`docs/ALIYUN_FC_DISPATCHER.md`](docs/ALIYUN_FC_DISPATCHER.md)。
 
 ## 命令与 API
 
@@ -283,7 +283,7 @@ daily-radar seed-demo
 daily-radar purge-demo
 daily-radar collect --kind news|paper|all|publish
 daily-radar verify --kind news|paper|all
-daily-radar export  # 新闻近 48 小时，论文仅北京时间当天
+daily-radar export  # 昨天新闻、前天公告论文；均按北京时间日历日期
 daily-radar export --paper-period recent
 daily-radar export --paper-period all
 daily-radar build-site --output site

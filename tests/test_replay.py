@@ -28,6 +28,9 @@ class ReplayTests(unittest.TestCase):
         self.database = Database(self.root / "radar.db")
         self.database.initialize()
         self.settings = load_settings()
+        # Historical archives retain their configured original date policy.
+        self.settings = replace(self.settings, papers=replace(self.settings.papers, announcement_lag_days=1),
+                                news=replace(self.settings.news, calendar_lag_days=None))
         self.now = datetime(2026, 9, 25, 18, 0, tzinfo=timezone.utc)  # Shanghai Sep 26
         self.target = "2026-09-25"
 

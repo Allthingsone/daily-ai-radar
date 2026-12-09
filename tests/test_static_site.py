@@ -25,7 +25,7 @@ class StaticSiteTests(unittest.TestCase):
             now = datetime(2026, 11, 2, 2, 0, tzinfo=timezone.utc)
             papers = build_demo_items()[4:]
             for paper in papers:
-                paper.published_at = now - timedelta(days=1)
+                paper.published_at = now - timedelta(days=2)
                 paper.metadata.update({"paper_collection_version": PAPER_COLLECTION_VERSION, "demo": False, "provenance": {"status": "verified-arxiv-api"}})
                 database.upsert_item(paper)
             old = deepcopy(papers[0])
@@ -89,7 +89,7 @@ class StaticSiteTests(unittest.TestCase):
             for item in (news, paper_today, paper_old, unverified):
                 item.metadata["demo"] = False
                 item.metadata["paper_collection_version"] = PAPER_COLLECTION_VERSION
-            news.published_at = fixed_now - timedelta(hours=2)
+            news.published_at = fixed_now - timedelta(days=1, hours=2)
             news.metadata["provenance"] = {
                 "status": "verified-primary",
                 "domain": "example.com",
@@ -101,7 +101,7 @@ class StaticSiteTests(unittest.TestCase):
                 "rule_version": LLM_SCREENING_RULE_VERSION,
                 "prompt_version": settings.llm.prompt_version,
             }
-            paper_today.published_at = fixed_now - timedelta(days=1, hours=1)
+            paper_today.published_at = fixed_now - timedelta(days=2, hours=1)
             paper_today.metadata["provenance"] = {
                 "status": "verified-primary",
                 "domain": "arxiv.org",
@@ -112,7 +112,7 @@ class StaticSiteTests(unittest.TestCase):
                 fixed_now - timedelta(days=2)
             ).isoformat()
             paper_today.metadata["arxiv_version_number"] = 1
-            paper_old.published_at = fixed_now - timedelta(days=2)
+            paper_old.published_at = fixed_now - timedelta(days=3)
             paper_old.metadata["provenance"] = {
                 "status": "verified-primary",
                 "domain": "arxiv.org",

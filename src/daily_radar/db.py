@@ -358,11 +358,14 @@ class Database:
         digest_date: str = "",
         paper_date: str = "",
         paper_collection_version: str = "",
+        news_date: str = "",
+        news_collection_version: str = "",
     ) -> bool:
         return self.successful_run_started_at(
             kind, started_since, started_before,
             prompt_version=prompt_version, digest_date=digest_date,
             paper_date=paper_date, paper_collection_version=paper_collection_version,
+            news_date=news_date, news_collection_version=news_collection_version,
         ) is not None
 
     def successful_run_started_at(
@@ -375,6 +378,8 @@ class Database:
         digest_date: str = "",
         paper_date: str = "",
         paper_collection_version: str = "",
+        news_date: str = "",
+        news_collection_version: str = "",
     ) -> Optional[datetime]:
         """Return the latest usable run's actual start time for this digest.
 
@@ -403,6 +408,8 @@ class Database:
                   AND sources_ok > 0
                   AND (? = '' OR (sources_failed = 0 AND json_extract(details_json, '$.paper_date') = ?))
                   AND (? = '' OR json_extract(details_json, '$.paper_collection_version') = ?)
+                  AND (? = '' OR json_extract(details_json, '$.news_date') = ?)
+                  AND (? = '' OR json_extract(details_json, '$.news_collection_version') = ?)
                   AND (? = '' OR json_extract(details_json, '$.prompt_version') = ?)
                 ORDER BY started_at DESC
                 LIMIT 1
@@ -418,6 +425,10 @@ class Database:
                     paper_date,
                     paper_collection_version,
                     paper_collection_version,
+                    news_date,
+                    news_date,
+                    news_collection_version,
+                    news_collection_version,
                     prompt_version,
                     prompt_version,
                 ),

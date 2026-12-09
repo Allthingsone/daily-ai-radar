@@ -1,5 +1,5 @@
 name: Daily radar and GitHub Pages
-run-name: Daily radar · previous-day papers · ${{ inputs.phase || 'publish' }}${{ inputs.target_date && format(' · replay {0}', inputs.target_date) || '' }}
+run-name: Daily radar · overnight · ${{ inputs.phase || (github.event.schedule == '10 0 * * *' && 'news' || 'publish') }}${{ inputs.target_date && format(' · replay {0}', inputs.target_date) || '' }}
 
 on:
   workflow_dispatch:
@@ -31,23 +31,25 @@ on:
           - "2"
           - "3"
       target_date:
-        description: Past Shanghai digest date YYYY-MM-DD; papers use its previous day (force + publish)
+        description: Past Shanghai digest date YYYY-MM-DD; papers use D-2 and saved news D-1 (force + publish)
         required: false
         default: ""
         type: string
   schedule:
-    # Papers use yesterday's Shanghai announcement date. These native fallbacks
+    # D-1 calendar news and D-2 Shanghai paper announcements. Native fallbacks
     # share a three-attempt daily limit with the external dispatcher;
     # Alibaba Function Compute supplies the punctual primary triggers.
-    - cron: "10 8 * * *"
+    - cron: "10 0 * * *"
       timezone: "Asia/Shanghai"
-    - cron: "30 8 * * *"
+    - cron: "50 0 * * *"
       timezone: "Asia/Shanghai"
-    - cron: "50 8 * * *"
+    - cron: "10 1 * * *"
       timezone: "Asia/Shanghai"
-    - cron: "10 9 * * *"
+    - cron: "30 1 * * *"
       timezone: "Asia/Shanghai"
-    - cron: "30 9 * * *"
+    - cron: "50 1 * * *"
+      timezone: "Asia/Shanghai"
+    - cron: "10 2 * * *"
       timezone: "Asia/Shanghai"
 
 permissions:
@@ -74,8 +76,9 @@ jobs:
         shell: bash
         env:
           REQUESTED_PHASE: ${{ inputs.phase }}
+          SCHEDULE_EXPRESSION: ${{ github.event.schedule }}
         run: |
-          if [ "$REQUESTED_PHASE" = "news" ]; then
+          if [ "$REQUESTED_PHASE" = "news" ] || { [ -z "$REQUESTED_PHASE" ] && [ "$SCHEDULE_EXPRESSION" = "10 0 * * *" ]; }; then
             echo "value=news" >> "$GITHUB_OUTPUT"
           else
             echo "value=publish" >> "$GITHUB_OUTPUT"
@@ -129,6 +132,7 @@ jobs:
         env:
           FORCE_RUN: ${{ inputs.force }}
           SUCCESS_CACHE_HIT: ${{ steps.daily-success.outputs.cache-hit }}
+          EVENT_NAME: ${{ github.event_name }}
           BUDGET_STOP_CACHE_HIT: ${{ steps.daily-budget-stop.outputs.cache-hit }}
           PHASE: ${{ steps.execution-phase.outputs.value }}
           DIGEST_DATE: ${{ steps.usage-date.outputs.digest_date }}

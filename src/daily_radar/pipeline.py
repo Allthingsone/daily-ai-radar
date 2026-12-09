@@ -18,7 +18,7 @@ from .db import Database
 from .llm import DeepSeekScreener
 from .models import CollectionResult, RadarItem, RunSummary
 from .processing.dedup import cluster_news, deduplicate_exact
-from .time_windows import PAPER_COLLECTION_VERSION, digest_reference, paper_reference
+from .time_windows import NEWS_COLLECTION_VERSION, PAPER_COLLECTION_VERSION, build_period_window, digest_reference, paper_reference
 from .verification import arxiv_api_verification, verify_news_items
 
 
@@ -36,9 +36,15 @@ class RadarPipeline:
         local_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
         local_end = local_start + timedelta(days=1)
         batch_date = ""
+        news_date = ""
         if kind == "paper":
             batch_time = paper_reference(now, self.settings.timezone, self.settings.papers.announcement_lag_days)
             batch_date = batch_time.astimezone(ZoneInfo(self.settings.timezone)).date().isoformat()
+        elif kind == "news" and self.settings.news.calendar_lag_days is not None:
+            news_date = build_period_window(
+                "news", "auto", self.settings.timezone, self.settings.news.lookback_hours, now,
+                news_lag_days=self.settings.news.calendar_lag_days,
+            ).local_date
         return self.database.has_successful_run(
             kind,
             local_start.astimezone(timezone.utc),
@@ -47,6 +53,8 @@ class RadarPipeline:
             digest_date=local_now.date().isoformat(),
             paper_date=batch_date,
             paper_collection_version=PAPER_COLLECTION_VERSION if kind == "paper" else "",
+            news_date=news_date,
+            news_collection_version=NEWS_COLLECTION_VERSION if news_date else "",
         )
 
     def _news_collector(self, source: SourceConfig):
@@ -92,13 +100,17 @@ class RadarPipeline:
 
         errors = [f"{result.source_id}: {result.error}" for result in results if result.error]
         raw_items = [item for result in results for item in result.items]
-        cutoff = started - timedelta(hours=self.settings.news.lookback_hours)
-        future_limit = started + timedelta(hours=2)
+        window = build_period_window(
+            "news", "auto", self.settings.timezone, self.settings.news.lookback_hours, started,
+            news_lag_days=self.settings.news.calendar_lag_days,
+        )
+        cutoff = window.published_since
+        future_limit = window.published_before or started + timedelta(hours=2)
         recent = [
             item
             for item in raw_items
             if bool(item.metadata.get("published_at_verified"))
-            and cutoff <= item.published_at <= future_limit
+            and cutoff <= item.published_at < future_limit
         ]
         merged = cluster_news(
             deduplicate_exact(recent), self.settings.news.cluster_similarity
@@ -117,8 +129,7 @@ class RadarPipeline:
             key=lambda item: (
                 item.published_at.astimezone(
                     ZoneInfo(self.settings.timezone)
-                ).date()
-                == local_today,
+                ).date().isoformat() == window.local_date,
                 item.score,
             ),
             reverse=True,
@@ -143,6 +154,10 @@ class RadarPipeline:
             details={
                 "prompt_version": self.settings.llm.prompt_version,
                 "digest_date": local_today.isoformat(),
+                "news_date": window.local_date,
+                "news_collection_version": NEWS_COLLECTION_VERSION if self.settings.news.calendar_lag_days is not None else "rolling-news-v1",
+                "published_since": cutoff.isoformat(),
+                "published_before": future_limit.isoformat(),
                 "raw_items": len(raw_items),
                 "within_time_window": len(recent),
                 "clustered_candidates": len(merged),

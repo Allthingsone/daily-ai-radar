@@ -108,6 +108,7 @@ def create_app(config_path: str = "") -> FastAPI:
             settings.timezone,
             lookback_hours,
             paper_lag_days=settings.papers.announcement_lag_days,
+            news_lag_days=settings.news.calendar_lag_days,
         )
 
     def category_label(item: Dict[str, Any]) -> str:

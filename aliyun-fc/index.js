@@ -2,11 +2,11 @@
 
 const SHANGHAI_TIMEZONE = "Asia/Shanghai";
 const VALID_PHASES = new Set(["news", "publish", "auto"]);
-const AUTO_WINDOW_START_MINUTE = 7 * 60;
-const AUTO_WINDOW_END_MINUTE = 10 * 60 + 30;
-const PUBLISH_START_MINUTE = 8 * 60;
+const AUTO_WINDOW_START_MINUTE = 10;
+const AUTO_WINDOW_END_MINUTE = 5 * 60 + 30;
+const PUBLISH_START_MINUTE = 40;
 const MAX_PUBLISH_ATTEMPTS = 3;
-const PUBLISH_RUN_TITLE = "Daily radar · previous-day papers · publish";
+const PUBLISH_RUN_TITLE = "Daily radar · overnight · publish";
 const REQUIRED_ENVIRONMENT = [
   "GITHUB_ACTIONS_TOKEN",
   "GITHUB_OWNER",
@@ -117,7 +117,7 @@ function resolveAutomaticPhase(date) {
   if (minute < AUTO_WINDOW_START_MINUTE || minute > AUTO_WINDOW_END_MINUTE) {
     return null;
   }
-  // News still starts at 07:00; yesterday's papers do not wait for today's release.
+  // At 00:10 collect yesterday's news; at 00:40 process D-2 papers.
   return minute < PUBLISH_START_MINUTE ? "news" : "publish";
 }
 
