@@ -131,6 +131,13 @@ CREATE TABLE IF NOT EXISTS screening_cache (
     decision_json TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+-- Incomplete evidence repairs are never read as validated decisions.
+CREATE TABLE IF NOT EXISTS screening_drafts (
+    cache_key TEXT PRIMARY KEY,
+    decision_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -166,6 +173,23 @@ class Database:
         with self.connect() as connection:
             connection.execute(
                 "INSERT OR REPLACE INTO screening_cache VALUES (?, ?, ?)",
+                (cache_key, _dumps(decision), datetime.now(timezone.utc).isoformat()),
+            )
+            connection.execute("DELETE FROM screening_drafts WHERE cache_key = ?", (cache_key,))
+
+    def screening_draft(self, cache_key: str) -> Optional[Dict[str, Any]]:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT decision_json FROM screening_drafts WHERE cache_key = ?",
+                (cache_key,),
+            ).fetchone()
+        value = _loads(row["decision_json"], None) if row else None
+        return value if isinstance(value, dict) else None
+
+    def save_screening_draft(self, cache_key: str, decision: Dict[str, Any]) -> None:
+        with self.connect() as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO screening_drafts VALUES (?, ?, ?)",
                 (cache_key, _dumps(decision), datetime.now(timezone.utc).isoformat()),
             )
 

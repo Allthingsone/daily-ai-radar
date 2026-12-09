@@ -623,7 +623,8 @@ class DeepSeekScreenerTests(unittest.TestCase):
                     }
                 )
 
-            responses = [response(triage, 1), response(final, 2)]
+            full_triage = {"items": [{"id": "tfull001-000", "candidate": True, "confidence": 0.9}]}
+            responses = [response(triage, 1), response(full_triage, 2), response(final, 3)]
 
             def opener(request, timeout):
                 calls.append(json.loads(request.data.decode("utf-8")))
@@ -647,12 +648,14 @@ class DeepSeekScreenerTests(unittest.TestCase):
             screened = screener.screen_papers_two_stage([relevant, unrelated])
 
             self.assertEqual(screened, [relevant, unrelated])
-            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(calls), 3)
             self.assertEqual(calls[0]["thinking"], {"type": "disabled"})
             self.assertNotIn("reasoning_effort", calls[0])
             self.assertEqual(calls[0]["max_tokens"], 8192)
-            self.assertEqual(calls[1]["thinking"], {"type": "enabled"})
-            self.assertEqual(calls[1]["reasoning_effort"], "max")
+            self.assertEqual(calls[1]["thinking"], {"type": "disabled"})
+            self.assertIn(relevant.summary, calls[1]["messages"][1]["content"])
+            self.assertEqual(calls[2]["thinking"], {"type": "enabled"})
+            self.assertEqual(calls[2]["reasoning_effort"], "max")
             self.assertTrue(relevant.metadata["paper_triage"]["candidate"])
             self.assertTrue(relevant.metadata["llm_screening"]["selected"])
             self.assertFalse(unrelated.metadata["paper_triage"]["candidate"])
@@ -660,13 +663,13 @@ class DeepSeekScreenerTests(unittest.TestCase):
                 unrelated.metadata["llm_screening"]["stage"], "paper-triage"
             )
             usage = database.llm_usage_summary("2026-08-29")
-            self.assertEqual(usage["calls"], 2)
-            self.assertEqual(usage["request_items"], 3)
+            self.assertEqual(usage["calls"], 3)
+            self.assertEqual(usage["request_items"], 4)
             stages = {
                 item["stage"]: item
                 for item in database.llm_usage_breakdown("2026-08-29")
             }
-            self.assertEqual(stages["paper_triage"]["request_items"], 2)
+            self.assertEqual(stages["paper_triage"]["request_items"], 3)
             self.assertEqual(stages["paper_final"]["request_items"], 1)
 
     def test_two_stage_feed_includes_direct_and_reference_routes_and_rejects_unrelated_topics(self):

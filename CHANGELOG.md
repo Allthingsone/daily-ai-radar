@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck truncated, still-pending paper candidates with the same high-recall policy and expanded abstracts before Thinking-max screening; reuse existing decisions and cache expanded-input results independently.
+- Repair evidence with a small extraction-only request selecting bounded source-span IDs, preserving the original Thinking-max decision; keep unfinished repairs in a separate private draft table and continue charging all calls to the same daily budget.
 - Checkpoint valid individual decisions before handling malformed fields or missing rows; retry only affected items in both paper triage and strict screening, preserving exact-evidence validation and bounded retries.
 - Restore the latest radar database only after same-day/replay cache lookups miss, so unchanged news in overlapping 48-hour windows reuse validated decisions while daily usage and delivery guards remain date-scoped.
 - Log pending strict-screening counts, preserve the v7 prompt/cache identity, and offer a forced opt-in 2M Token / USD 2 recovery ceiling including earlier usage; scheduled defaults remain 1M Token / USD 1.

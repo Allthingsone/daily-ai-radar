@@ -25,6 +25,7 @@ class ScreeningResumeTests(unittest.TestCase):
         self.database.initialize()
         self.calls = []
         self.prompts = []
+        self.requests = []
         self.bad_responses = 0
         self.bad_field = "evidence"
         self.missing_triage = False
@@ -32,8 +33,22 @@ class ScreeningResumeTests(unittest.TestCase):
 
     def opener(self, request, timeout):
         body = json.loads(request.data)
+        self.requests.append(body)
         prompt = body["messages"][1]["content"]
         self.prompts.append(prompt)
+        if "校验证据数据：" in prompt:
+            data, _ = json.JSONDecoder().raw_decode(prompt.rsplit("校验证据数据：", 1)[1].strip())
+            spans = data["source_spans"]
+            self.calls.append([{"title": next(iter(spans.values())), "evidence_repair": True}])
+            if self.bad_responses:
+                self.bad_responses -= 1
+                ids = ["nonexistent"]
+            else:
+                ids = [key for key, text in spans.items() if "learned action representations" in text][:1]
+            return FakeResponse({
+                "choices": [{"finish_reason": "stop", "message": {"content": json.dumps({"evidence_ids": ids})}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 100, "total_tokens": 200},
+            })
         candidates, _ = json.JSONDecoder().raw_decode(prompt.rsplit("候选数据：", 1)[1].strip())
         self.calls.append(candidates)
         values = []
@@ -77,6 +92,11 @@ class ScreeningResumeTests(unittest.TestCase):
         self.assertIn("a paraphrase that is absent from the paper", self.prompts[1])
         self.assertTrue(all(call[0]["title"].endswith("Study 1") for call in self.calls[1:]))
         self.assertTrue(all(item.metadata["llm_screening"]["selected"] for item in result))
+        self.assertEqual(self.requests[0]["thinking"], {"type": "enabled"})
+        for request in self.requests[1:]:
+            self.assertEqual(request["thinking"], {"type": "disabled"})
+            self.assertEqual(request["max_tokens"], 1024)
+        self.assertIsNone(self.database.screening_draft(self.screener()._checkpoint_key(papers()[1], "paper")))
         self.screener().screen(papers(), "paper")
         self.assertEqual(len(self.calls), 3)
         self.assertEqual(self.database.llm_usage_summary("2026-09-26")["total_tokens"], 600)
@@ -105,7 +125,7 @@ class ScreeningResumeTests(unittest.TestCase):
     def test_persistent_schema_error_keeps_valid_sibling_checkpoint_and_usage(self):
         self.bad_field = "long-evidence"
         self.bad_responses = 3
-        with self.assertRaisesRegex(LLMResponseError, "20 words"):
+        with self.assertRaisesRegex(LLMResponseError, "supplied span IDs"):
             self.screener(max_retries=1).screen(papers(), "paper")
         self.assertEqual([len(call) for call in self.calls], [2, 1, 1])
         self.assertEqual(self.database.stats()["total"], 0)
@@ -146,16 +166,18 @@ class ScreeningResumeTests(unittest.TestCase):
 
     def test_failed_run_resumes_triage_and_valid_final_decisions(self):
         self.bad_responses = 3
-        with self.assertRaisesRegex(LLMResponseError, "unsupported_excerpts"):
+        with self.assertRaisesRegex(LLMResponseError, "supplied span IDs"):
             self.screener(max_retries=1).screen_papers_two_stage(papers())
         self.assertEqual([len(call) for call in self.calls], [2, 2, 1, 1])
         self.assertEqual(self.database.stats()["total"], 0)
+        self.assertIsNotNone(self.database.screening_draft(self.screener()._checkpoint_key(papers()[1], "paper")))
         # A fresh process/database connection restores all validated work,
-        # while the failed item itself must still get a new model decision.
+        # while the failed item's draft needs only an evidence extraction.
         self.database = Database(self.database.path)
         resumed = self.screener().screen_papers_two_stage(papers())
         self.assertEqual([len(call) for call in self.calls], [2, 2, 1, 1, 1])
         self.assertTrue(self.calls[-1][0]["title"].endswith("Study 1"))
+        self.assertTrue(self.calls[-1][0]["evidence_repair"])
         self.assertEqual(len(resumed), 2)
         self.assertEqual(self.database.llm_usage_summary("2026-09-26")["total_tokens"], 1000)
         self.assertEqual(self.database.llm_usage_summary("2026-09-25")["total_tokens"], 0)
@@ -174,7 +196,7 @@ class ScreeningResumeTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 6)
 
     def test_invalid_evidence_is_never_cached_as_a_selected_result(self):
-        self.bad_responses = 2
+        self.bad_responses = 3
         item = papers()[1]
         screener = self.screener(max_retries=1)
         with self.assertRaises(LLMResponseError):
