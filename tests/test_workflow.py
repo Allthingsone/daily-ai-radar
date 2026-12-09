@@ -1,5 +1,8 @@
 import json
+import os
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -83,6 +86,10 @@ class WorkflowScheduleTests(unittest.TestCase):
         budget_input = workflow["on"]["workflow_dispatch"]["inputs"]["rerun_budget"]
         self.assertEqual(budget_input["type"], "boolean")
         self.assertEqual(budget_input["default"], "false")
+        ceiling = workflow["on"]["workflow_dispatch"]["inputs"]["rerun_budget_ceiling"]
+        self.assertEqual(ceiling["type"], "choice")
+        self.assertEqual(ceiling["default"], "2")
+        self.assertEqual(ceiling["options"], ["2", "3"])
         steps = workflow["jobs"]["build"]["steps"]
         budget_step = next(
             step for step in steps
@@ -94,8 +101,25 @@ class WorkflowScheduleTests(unittest.TestCase):
             "inputs.force && inputs.rerun_budget",
         ):
             self.assertIn(guard, budget_step["if"])
-        self.assertIn("DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT=2000000", budget_step["run"])
-        self.assertIn("DAILY_RADAR_LLM_DAILY_COST_LIMIT_USD=2.00", budget_step["run"])
+        self.assertEqual(budget_step["env"]["RERUN_BUDGET_CEILING"], "${{ inputs.rerun_budget_ceiling || '2' }}")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "github-env"
+            for requested in ("2", "3", "4", "3; echo unsafe", ""):
+                with self.subTest(requested=requested):
+                    output.write_text("")
+                    result = subprocess.run(
+                        ["bash", "-e", "-c", budget_step["run"]],
+                        env={**os.environ, "RERUN_BUDGET_CEILING": requested, "GITHUB_ENV": str(output)},
+                        text=True, capture_output=True, check=False,
+                    )
+                    if requested in ("2", "3"):
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(output.read_text(),
+                            f"DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT={requested}000000\n"
+                            f"DAILY_RADAR_LLM_DAILY_COST_LIMIT_USD={requested}.00\n")
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(output.read_text(), "")
         self.assertIn('>> "$GITHUB_ENV"', budget_step["run"])
         names = [step["name"] for step in steps]
         self.assertLess(names.index("Run offline tests"), names.index(budget_step["name"]))

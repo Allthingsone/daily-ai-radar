@@ -18,10 +18,18 @@ on:
         default: false
         type: boolean
       rerun_budget:
-        description: Allow this forced run a 2M Token / USD 2 daily ceiling (includes prior usage)
+        description: Apply the approved cumulative budget to this forced manual run only
         required: false
         default: false
         type: boolean
+      rerun_budget_ceiling:
+        description: Approved cumulative ceiling in USD and millions of Tokens (includes prior usage)
+        required: false
+        default: "2"
+        type: choice
+        options:
+          - "2"
+          - "3"
       target_date:
         description: Past Shanghai digest date YYYY-MM-DD; papers use its previous day (force + publish)
         required: false
@@ -207,10 +215,17 @@ jobs:
           steps.daily-guard.outputs.should_run == 'true' &&
           github.event_name == 'workflow_dispatch' &&
           inputs.force && inputs.rerun_budget
+        env:
+          RERUN_BUDGET_CEILING: ${{ inputs.rerun_budget_ceiling || '2' }}
         run: |
-          echo "DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT=2000000" >> "$GITHUB_ENV"
-          echo "DAILY_RADAR_LLM_DAILY_COST_LIMIT_USD=2.00" >> "$GITHUB_ENV"
-          echo "Manual rerun only: daily ceiling is 2M Token / USD 2; prior usage remains counted."
+          case "$RERUN_BUDGET_CEILING" in
+            2) rerun_tokens=2000000; rerun_cost=2.00 ;;
+            3) rerun_tokens=3000000; rerun_cost=3.00 ;;
+            *) echo "Unsupported manual budget ceiling" >&2; exit 1 ;;
+          esac
+          echo "DAILY_RADAR_LLM_DAILY_TOKEN_LIMIT=$rerun_tokens" >> "$GITHUB_ENV"
+          echo "DAILY_RADAR_LLM_DAILY_COST_LIMIT_USD=$rerun_cost" >> "$GITHUB_ENV"
+          echo "Manual rerun only: daily ceiling is $rerun_tokens Token / USD $rerun_cost; prior usage remains counted."
 
       - name: Pre-screen verified news
         id: collect-news

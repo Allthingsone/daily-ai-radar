@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Allow an explicitly selected 3M Token / USD 3 cumulative ceiling for a forced manual recovery; keep the manual preset at 2M / USD 2 and scheduled defaults at 1M / USD 1.
 - Recheck truncated, still-pending paper candidates with the same high-recall policy and expanded abstracts before Thinking-max screening; reuse existing decisions and cache expanded-input results independently.
 - Repair evidence with a small extraction-only request selecting bounded source-span IDs, preserving the original Thinking-max decision; keep unfinished repairs in a separate private draft table and continue charging all calls to the same daily budget.
 - Checkpoint valid individual decisions before handling malformed fields or missing rows; retry only affected items in both paper triage and strict screening, preserving exact-evidence validation and bounded retries.
