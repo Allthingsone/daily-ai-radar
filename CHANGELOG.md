@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Raise the collection job's wall-clock limit to 180 minutes without increasing daily Token or dollar ceilings; add a forced read-only `inspect` phase and saved-state reports to distinguish unfinished screening from mail delivery.
+- Commit conservative usage reservations before sending model requests and settle the same row on a response; interrupted runners retain their outstanding reservation across cache restore instead of losing the in-flight call from the budget ledger.
 - Move daily collection to the 00:10–05:30 Shanghai window: yesterday's calendar news from 00:10 and D−2 paper announcements from 00:40, with native GitHub fallbacks and out-of-window guards for delayed or legacy dispatcher events.
 - Use the same closed calendar dates across collection, mail, pages and default exports; record news date/version so rolling-window success cannot suppress the new collection, while preserving topic rules, daily budgets and actual-date usage accounting.
 - Allow an explicitly selected 3M Token / USD 3 cumulative ceiling for a forced manual recovery; keep the manual preset at 2M / USD 2 and scheduled defaults at 1M / USD 1.

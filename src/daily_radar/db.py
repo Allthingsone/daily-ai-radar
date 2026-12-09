@@ -484,20 +484,24 @@ class Database:
                 rows,
             )
 
-    def record_llm_usage(self, record: Dict[str, Any]) -> int:
-        """Persist billable usage without ever storing prompts or API secrets."""
+    def record_llm_usage(self, record: Dict[str, Any], *, record_id: Optional[int] = None) -> int:
+        """Persist usage, or atomically settle a previously committed reservation."""
 
         with self.connect() as connection:
+            columns = (
+                "occurred_at", "local_date", "provider", "model", "purpose",
+                "call_count", "request_items", "prompt_tokens", "completion_tokens",
+                "reasoning_tokens", "cache_hit_tokens", "cache_miss_tokens",
+                "total_tokens", "estimated_cost_usd", "pricing_tier",
+                "response_id", "prompt_version", "prompt_sha256", "status", "error",
+            )
+            sql = (
+                f"INSERT INTO llm_usage ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})"
+                if record_id is None else
+                f"UPDATE llm_usage SET {', '.join(column + ' = ?' for column in columns)} WHERE id = ?"
+            )
             cursor = connection.execute(
-                """
-                INSERT INTO llm_usage (
-                    occurred_at, local_date, provider, model, purpose,
-                    call_count, request_items, prompt_tokens, completion_tokens,
-                    reasoning_tokens, cache_hit_tokens, cache_miss_tokens,
-                    total_tokens, estimated_cost_usd, pricing_tier,
-                    response_id, prompt_version, prompt_sha256, status, error
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+                sql,
                 (
                     str(record.get("occurred_at", "")),
                     str(record.get("local_date", "")),
@@ -519,9 +523,11 @@ class Database:
                     str(record.get("prompt_sha256", "")),
                     str(record.get("status", "failed")),
                     str(record.get("error", ""))[:1000],
-                ),
+                ) + (() if record_id is None else (record_id,)),
             )
-            return int(cursor.lastrowid)
+            if record_id is not None and cursor.rowcount != 1:
+                raise ValueError("Cannot settle a missing LLM usage reservation")
+            return int(cursor.lastrowid if record_id is None else record_id)
 
     def llm_usage_summary(self, local_date: str) -> Dict[str, Any]:
         with self.connect() as connection:

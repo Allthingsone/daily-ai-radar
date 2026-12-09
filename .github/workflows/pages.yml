@@ -5,13 +5,14 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: Pre-screen news, or finish and publish the daily digest
+        description: Pre-screen news, publish the digest, or inspect saved state without model calls
         required: true
         default: publish
         type: choice
         options:
           - publish
           - news
+          - inspect
       force:
         description: Resume despite delivery success, budget stop, or the 3-attempt limit
         required: false
@@ -64,7 +65,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Thinking-max batches can take several minutes each. The monetary ceiling
+    # stays unchanged while a complete batch gets enough time to finish.
+    timeout-minutes: 180
     outputs:
       should_run: ${{ steps.daily-guard.outputs.should_run }}
       phase: ${{ steps.execution-phase.outputs.value }}
@@ -80,6 +83,8 @@ jobs:
         run: |
           if [ "$REQUESTED_PHASE" = "news" ] || { [ -z "$REQUESTED_PHASE" ] && [ "$SCHEDULE_EXPRESSION" = "10 0 * * *" ]; }; then
             echo "value=news" >> "$GITHUB_OUTPUT"
+          elif [ "$REQUESTED_PHASE" = "inspect" ]; then
+            echo "value=inspect" >> "$GITHUB_OUTPUT"
           else
             echo "value=publish" >> "$GITHUB_OUTPUT"
           fi
@@ -157,7 +162,7 @@ jobs:
           node --test aliyun-fc/test/*.test.js
 
       - name: Require an arXiv contact address
-        if: steps.daily-guard.outputs.should_run == 'true'
+        if: steps.daily-guard.outputs.should_run == 'true' && steps.execution-phase.outputs.value != 'inspect'
         env:
           RADAR_CONTACT_EMAIL: ${{ vars.ARXIV_CONTACT_EMAIL }}
         run: |
@@ -167,7 +172,7 @@ jobs:
           fi
 
       - name: Require DeepSeek API secret
-        if: steps.daily-guard.outputs.should_run == 'true'
+        if: steps.daily-guard.outputs.should_run == 'true' && steps.execution-phase.outputs.value != 'inspect'
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
@@ -189,13 +194,17 @@ jobs:
             daily-radar-state-${{ runner.os }}-${{ steps.usage-date.outputs.digest_date }}-
             daily-radar-state-${{ runner.os }}-
 
-      - name: Configure GitHub Pages
+      - name: Report restored budget and checkpoints
         if: steps.daily-guard.outputs.should_run == 'true'
+        run: python .github/scripts/radar-state.py
+
+      - name: Configure GitHub Pages
+        if: steps.daily-guard.outputs.should_run == 'true' && steps.execution-phase.outputs.value != 'inspect'
         id: pages
         uses: actions/configure-pages@v6
 
       - name: Restore today's published DeepSeek usage
-        if: steps.daily-guard.outputs.should_run == 'true'
+        if: steps.daily-guard.outputs.should_run == 'true' && steps.execution-phase.outputs.value != 'inspect'
         run: >-
           daily-radar restore-usage
           --url "${{ steps.pages.outputs.base_url }}/data/latest.json"
@@ -218,7 +227,7 @@ jobs:
         if: >-
           steps.daily-guard.outputs.should_run == 'true' &&
           github.event_name == 'workflow_dispatch' &&
-          inputs.force && inputs.rerun_budget
+          inputs.force && inputs.rerun_budget && inputs.phase != 'inspect'
         env:
           RERUN_BUDGET_CEILING: ${{ inputs.rerun_budget_ceiling || '2' }}
         run: |
@@ -278,8 +287,12 @@ jobs:
           path: .daily-budget-stop
           key: daily-radar-budget-stop-${{ runner.os }}-${{ steps.usage-date.outputs.value }}
 
+      - name: Report final budget and checkpoints
+        if: ${{ always() && steps.daily-guard.outputs.should_run == 'true' && steps.execution-phase.outputs.value != 'inspect' }}
+        run: python .github/scripts/radar-state.py
+
       - name: Save same-day radar state, including failed-call usage
-        if: ${{ always() && steps.daily-guard.outputs.should_run == 'true' }}
+        if: ${{ always() && steps.daily-guard.outputs.should_run == 'true' && steps.execution-phase.outputs.value != 'inspect' }}
         uses: actions/cache/save@v5
         with:
           path: data/daily_radar.db

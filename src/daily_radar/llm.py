@@ -968,12 +968,21 @@ class DeepSeekScreener:
                 "User-Agent": "DailyAIRadar/0.8.2",
             },
         )
+        # Commit before sending: SIGTERM, SIGKILL or runner cancellation may
+        # prevent every response/error handler from running. An unresolved
+        # reservation remains conservatively charged in the restored ledger.
+        reservation_id = self._record_failed_usage(
+            now, purpose, item_count, "request in flight; provider usage not yet received",
+            estimated_prompt_tokens=self._estimated_prompt_tokens(messages),
+            max_output_tokens=max_output,
+        )
         try:
             with self._opener(request, timeout=self.settings.timeout_seconds) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
             self._record_failed_usage(
-                now, purpose, item_count, f"HTTP {exc.code}: {exc.reason}"
+                now, purpose, item_count, f"HTTP {exc.code}: {exc.reason}",
+                record_id=reservation_id,
             )
             raise LLMRequestError(f"DeepSeek API returned HTTP {exc.code}") from exc
         except (URLError, TimeoutError, OSError, HTTPException) as exc:
@@ -982,6 +991,7 @@ class DeepSeekScreener:
             # missing provider usage as a free request.
             self._record_failed_usage(
                 now, purpose, item_count, type(exc).__name__,
+                record_id=reservation_id,
                 estimated_prompt_tokens=self._estimated_prompt_tokens(messages),
                 max_output_tokens=max_output,
             )
@@ -991,6 +1001,7 @@ class DeepSeekScreener:
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             self._record_failed_usage(
                 now, purpose, item_count, "invalid response JSON",
+                record_id=reservation_id,
                 estimated_prompt_tokens=self._estimated_prompt_tokens(messages),
                 max_output_tokens=max_output,
             )
@@ -999,6 +1010,7 @@ class DeepSeekScreener:
         if not isinstance(payload, dict):
             self._record_failed_usage(
                 now, purpose, item_count, "response is not an object",
+                record_id=reservation_id,
                 estimated_prompt_tokens=self._estimated_prompt_tokens(messages),
                 max_output_tokens=max_output,
             )
@@ -1007,6 +1019,7 @@ class DeepSeekScreener:
         if not isinstance(usage, dict) or int(usage.get("total_tokens", 0) or 0) <= 0:
             self._record_failed_usage(
                 now, purpose, item_count, "token usage missing",
+                record_id=reservation_id,
                 estimated_prompt_tokens=self._estimated_prompt_tokens(messages),
                 max_output_tokens=max_output,
             )
@@ -1068,7 +1081,8 @@ class DeepSeekScreener:
                     if recorded_finish_reason == "stop"
                     else f"finish_reason={recorded_finish_reason or 'missing'}"
                 ),
-            }
+            },
+            record_id=reservation_id,
         )
 
         try:
@@ -1095,10 +1109,11 @@ class DeepSeekScreener:
     def _record_failed_usage(
         self, at: datetime, purpose: str, item_count: int, error: str,
         *, estimated_prompt_tokens: int = 0, max_output_tokens: int = 0,
-    ) -> None:
+        record_id: Optional[int] = None,
+    ) -> int:
         if estimated_prompt_tokens or max_output_tokens:
             error += "; usage unavailable, reserved estimated input and maximum output"
-        self.database.record_llm_usage(
+        return self.database.record_llm_usage(
             {
                 "occurred_at": at.astimezone(timezone.utc).isoformat(),
                 "local_date": at.astimezone(ZoneInfo(self.timezone_name)).date().isoformat(),
@@ -1118,7 +1133,8 @@ class DeepSeekScreener:
                 "pricing_tier": _pricing_tier(at),
                 "status": "failed",
                 "error": error,
-            }
+            },
+            record_id=record_id,
         )
 
     @staticmethod

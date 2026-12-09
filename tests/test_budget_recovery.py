@@ -74,6 +74,42 @@ class BudgetRecoveryTests(unittest.TestCase):
         screener.screen(screened, "paper")
         self.assertEqual(len(calls), 3)
 
+    def test_process_interruption_leaves_a_committed_reservation_for_the_next_run(self):
+        def interrupted(request, timeout):
+            # An independent connection must already see the reservation before
+            # the HTTP client can send a request or lose its response.
+            saved = Database(self.database.path).recent_llm_usage()
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved[0]["status"], "failed")
+            self.assertIn("request in flight", saved[0]["error"])
+            self.assertEqual(saved[0]["completion_tokens"], json.loads(request.data)["max_tokens"])
+            raise KeyboardInterrupt("runner interrupted while awaiting provider")
+        with self.assertRaises(KeyboardInterrupt):
+            self.screener(interrupted, daily_cost_limit_usd=0.04).screen([make_item("paper")], "paper")
+        used = Database(self.database.path).llm_usage_summary("2026-11-27")
+        self.assertEqual(used["calls"], 1)
+        self.assertGreater(used["estimated_cost_usd"], 0)
+        self.assertLessEqual(used["estimated_cost_usd"], 0.04)
+        with self.assertRaises(LLMBudgetExceeded):
+            self.screener(lambda *args, **kwargs: self.fail("must stop before HTTP"),
+                          daily_cost_limit_usd=0.04).screen([make_item("paper")], "paper")
+        self.assertEqual(self.database.llm_usage_summary("2026-11-27"), used)
+
+    def test_provider_usage_settles_the_same_row_without_double_counting(self):
+        reserved_ids = []
+        def completed(request, timeout):
+            saved = Database(self.database.path).recent_llm_usage()
+            reserved_ids.append(saved[0]["id"])
+            self.assertGreater(saved[0]["total_tokens"], 200)
+            return self.response(request)
+        self.screener(completed).screen([make_item("paper")], "paper")
+        rows = self.database.recent_llm_usage()
+        self.assertEqual([row["id"] for row in rows], reserved_ids)
+        self.assertEqual(rows[0]["status"], "success")
+        self.assertEqual(rows[0]["error"], "")
+        used = self.database.llm_usage_summary("2026-11-27")
+        self.assertEqual((used["calls"], used["successful_calls"], used["total_tokens"]), (1, 1, 200))
+
     def test_persistent_connection_failure_remains_bounded_and_cannot_publish(self):
         calls = []
         def opener(request, timeout):

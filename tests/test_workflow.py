@@ -2,16 +2,36 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
 import yaml
+
+from daily_radar.db import Database
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class WorkflowScheduleTests(unittest.TestCase):
+    def test_saved_state_report_preserves_the_ledger_and_never_calls_the_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Database(Path(directory) / "radar.db")
+            database.initialize()
+            database.record_llm_usage({"purpose": "interrupted", "status": "failed",
+                                       "total_tokens": 400, "estimated_cost_usd": 0.25})
+            database.save_screening_checkpoint("saved", {"selected": False})
+            before = database.path.read_bytes()
+            result = subprocess.run([sys.executable, str(ROOT / ".github/scripts/radar-state.py")],
+                check=True, capture_output=True, text=True,
+                env={**os.environ, "DAILY_RADAR_DB": str(database.path), "DEEPSEEK_API_KEY": ""})
+            report = json.loads(result.stdout)
+            self.assertEqual(report["validated_checkpoints_all_dates"], 1)
+            self.assertEqual(report["last_calls"][0]["total_tokens"], 400)
+            self.assertEqual(report["last_calls"][0]["estimated_cost_usd"], 0.25)
+            self.assertEqual(database.path.read_bytes(), before)
+
     def test_rolling_state_is_only_the_last_cache_fallback(self):
         workflow = yaml.load((ROOT / ".github/workflows/pages.yml").read_text(), Loader=yaml.BaseLoader)
         cache = next(step for step in workflow["jobs"]["build"]["steps"] if step.get("name") == "Restore same-day radar state")["with"]
@@ -49,7 +69,7 @@ class WorkflowScheduleTests(unittest.TestCase):
         self.assertIn("phase", triggers["workflow_dispatch"]["inputs"])
         self.assertEqual(
             triggers["workflow_dispatch"]["inputs"]["phase"]["options"],
-            ["publish", "news"],
+            ["publish", "news", "inspect"],
         )
         self.assertEqual(workflow["concurrency"]["cancel-in-progress"], "false")
 
@@ -58,7 +78,8 @@ class WorkflowScheduleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "phase"
             for requested, cron, expected in (("", "10 0 * * *", "news"), ("", "50 0 * * *", "publish"),
-                                               ("publish", "10 0 * * *", "publish"), ("news", "", "news")):
+                                               ("publish", "10 0 * * *", "publish"), ("news", "", "news"),
+                                               ("inspect", "", "inspect")):
                 output.write_text("")
                 subprocess.run(["bash", "-e", "-c", phase["run"]], check=True,
                     env={**os.environ, "REQUESTED_PHASE": requested, "SCHEDULE_EXPRESSION": cron,
